@@ -1,0 +1,762 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, TextField, ComboBox, Toggle, Label, Hint, SectionLabel,
+    FileName, Badge, CountPill, Progress, Card, Figure
+} from "controls.slint";
+import { ListView } from "std-widgets.slint";
+
+export enum RowState { queued, active, paused, done, failed, idle }
+
+export struct UploadRow {
+    id: int,
+    // The file name in two pieces; only the first is shortened.
+    stem: string,
+    tail: string,
+    key: string,
+    state: RowState,
+    status: string,
+    detail: string,
+    amount: string,
+    speed: string,
+    left: string,
+    fraction: float,
+    can-pause: bool,
+    can-resume: bool,
+    can-cancel: bool,
+    can-retry: bool,
+    can-remove: bool,
+    can-copy: bool,
+    has-error: bool,
+}
+
+export global Upload {
+    in property <[UploadRow]> rows;
+    in property <int> count;
+    in property <bool> dragging;
+
+    in property <bool> can-upload;
+    in property <bool> running;
+    in property <bool> paused;
+    in property <bool> can-retry;
+    in property <bool> can-clear;
+
+    in property <float> fraction;
+    in property <string> percent;
+    in property <string> amount;
+    in property <string> speed;
+    in property <string> left;
+    in property <string> done;
+    in property <string> failed;
+    in property <string> active;
+    in property <string> waiting;
+    in property <string> skipped;
+    in property <string> cancelled;
+
+    in property <string> destination;
+    in-out property <bool> editing;
+    in property <string> prefix;
+    in property <string> object-name;
+    in property <bool> single-file;
+    in property <int> overwrite;
+    in property <bool> keep-folders;
+
+    callback editing-changed(bool);
+    public function show-editor(on: bool) {
+        editing = on;
+        editing-changed(on);
+    }
+
+    callback add-files();
+    callback add-folder();
+    callback upload-all();
+    callback pause-or-resume();
+    callback cancel-all();
+    callback retry-failed();
+    callback clear-completed();
+    callback cancel(int);
+    callback retry(int);
+    callback remove(int);
+    callback copy-link(int);
+    callback show-error(int);
+    callback set-prefix(string);
+    callback set-object-name(string);
+    callback set-overwrite(int);
+    callback set-keep-folders(bool);
+}
+
+component DestinationLine inherits HorizontalLayout {
+    spacing: 8px;
+
+    Text {
+        text: "To:";
+        color: Theme.text-3;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+
+    Label {
+        text: Upload.destination;
+        font-weight: 500;
+        max-width: 420px;
+    }
+
+    Button {
+        text: Upload.editing ? "Done" : "Edit";
+        tip: "Change where the files go";
+        clicked => {
+            Upload.show-editor(!Upload.editing);
+        }
+    }
+}
+
+component DestinationForm inherits Card {
+    vertical-stretch: 0;
+
+    GridLayout {
+        padding: 16px;
+        spacing-horizontal: 14px;
+        spacing-vertical: 12px;
+
+        Row {
+            Text {
+                text: "Folder";
+                color: Theme.text-2;
+                font-size: 13px;
+                vertical-alignment: center;
+                width: 90px;
+            }
+
+            TextField {
+                text: Upload.prefix;
+                label: "Destination folder";
+                placeholder: "The top of the bucket";
+                mono: true;
+                edited(text) => {
+                    Upload.set-prefix(text);
+                }
+                accepted => {
+                    Upload.show-editor(false);
+                }
+            }
+
+            Text {
+                text: "If the name exists";
+                color: Theme.text-2;
+                font-size: 13px;
+                vertical-alignment: center;
+                width: 120px;
+            }
+
+            ComboBox {
+                width: 200px;
+                label: "If the name exists";
+                model: ["Ask each time", "Overwrite", "Skip", "Keep both"];
+                current: Upload.overwrite;
+                selected(index) => {
+                    Upload.set-overwrite(index);
+                }
+            }
+        }
+
+        Row {
+            Text {
+                text: Upload.single-file ? "Object name" : "";
+                color: Theme.text-2;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                height: Theme.input-height;
+
+                if Upload.single-file: TextField {
+                    width: 100%;
+                    text: Upload.object-name;
+                    label: "Object name";
+                    placeholder: "Keep the file name";
+                    mono: true;
+                    edited(text) => {
+                        Upload.set-object-name(text);
+                    }
+                    accepted => {
+                        Upload.show-editor(false);
+                    }
+                }
+
+                if !Upload.single-file: Hint {
+                    x: 0px;
+                    text: "A name can be chosen when exactly one file is in the queue.";
+                }
+            }
+
+            Text {
+                text: "Folders";
+                color: Theme.text-2;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                Toggle {
+                    text: "Keep folder structure";
+                    checked: Upload.keep-folders;
+                    toggled(on) => {
+                        Upload.set-keep-folders(on);
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <UploadRow> entry;
+    property <color> tone: root.entry.state == RowState.failed ? Theme.danger
+        : root.entry.state == RowState.done ? Theme.success
+        : root.entry.state == RowState.paused ? Theme.warning
+        : root.entry.state == RowState.active ? Theme.accent-text
+        : Theme.text-3;
+    property <color> wash: root.entry.state == RowState.failed ? Theme.danger-wash
+        : root.entry.state == RowState.done ? Theme.success-wash
+        : root.entry.state == RowState.paused ? Theme.warning-wash
+        : root.entry.state == RowState.active ? Theme.accent-wash
+        : Theme.surface-2;
+
+    height: 52px;
+    background: root.entry.state == RowState.failed ? Theme.danger-wash
+        : hover.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.entry.stem + root.entry.tail + ", " + root.entry.status + ", " + root.entry.amount;
+    accessible-description: root.entry.detail;
+
+    hover := TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: root.tone.with-alpha(0.4);
+                background: root.wash;
+
+                Icon {
+                    size: 14px;
+                    color: root.tone;
+                    source: root.entry.state == RowState.failed ? Icons.alert
+                        : root.entry.state == RowState.done ? Icons.check
+                        : root.entry.state == RowState.paused ? Icons.pause
+                        : root.entry.state == RowState.active ? Icons.upload
+                        : root.entry.state == RowState.queued ? Icons.clock
+                        : Icons.minus;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 7px;
+            horizontal-stretch: 1;
+
+            HorizontalLayout {
+                spacing: 10px;
+                height: 18px;
+
+                FileName {
+                    stem: root.entry.stem;
+                    tail: root.entry.tail;
+                    horizontal-stretch: 0;
+                }
+
+                Badge {
+                    text: root.entry.status;
+                    color: root.tone;
+                    wash: root.wash;
+                }
+
+                Text {
+                    text: root.entry.detail;
+                    color: root.entry.state == RowState.failed ? Theme.danger : Theme.text-3;
+                    font-size: 12px;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 40px;
+                }
+
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+
+                    for text in [root.entry.amount, root.entry.speed, root.entry.left]: Figure {
+                        text: text;
+                    }
+                }
+            }
+
+            Progress {
+                value: root.entry.fraction;
+                color: root.entry.state == RowState.failed ? Theme.danger
+                    : root.entry.state == RowState.done ? Theme.success
+                    : root.entry.state == RowState.paused ? Theme.warning
+                    : root.entry.state == RowState.active ? Theme.accent
+                    : Theme.border-strong;
+            }
+        }
+
+        // The width stays the same, so that the bars line up.
+        Rectangle {
+            width: 92px;
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 4px;
+
+                if root.entry.has-error: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Icons.info;
+                        label: "Show what went wrong";
+                        clicked => {
+                            Upload.show-error(root.entry.id);
+                        }
+                    }
+                }
+
+                if root.entry.can-copy: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Icons.link;
+                        label: "Copy public link";
+                        clicked => {
+                            Upload.copy-link(root.entry.id);
+                        }
+                    }
+                }
+
+                if root.entry.can-pause || root.entry.can-resume: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: root.entry.can-resume ? Icons.play : Icons.pause;
+                        label: root.entry.can-resume ? "Resume" : "Pause";
+                        clicked => {
+                            Upload.pause-or-resume();
+                        }
+                    }
+                }
+
+                if root.entry.can-retry: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Icons.refresh;
+                        label: "Try again";
+                        clicked => {
+                            Upload.retry(root.entry.id);
+                        }
+                    }
+                }
+
+                if root.entry.can-cancel: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Icons.close;
+                        label: "Cancel this file";
+                        clicked => {
+                            Upload.cancel(root.entry.id);
+                        }
+                    }
+                }
+
+                if root.entry.can-remove: VerticalLayout {
+                    alignment: center;
+
+                    IconButton {
+                        icon: Icons.close;
+                        label: "Remove from the list";
+                        clicked => {
+                            Upload.remove(root.entry.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border.with-alpha(0.5);
+    }
+}
+
+component EmptyState inherits Card {
+    border-color: Upload.dragging ? Theme.accent-text : Theme.border-strong;
+    background: Upload.dragging ? Theme.accent-wash : Theme.surface;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+
+        HorizontalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: 14px;
+                border-width: 1px;
+                border-color: Theme.accent-border;
+                background: Theme.accent-wash;
+
+                Icon {
+                    source: Icons.cloud-upload;
+                    size: 32px;
+                    color: Theme.accent-text;
+                }
+            }
+        }
+
+        Text {
+            text: "Drop files or folders here";
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Large files are sent in parts and continue where they stopped.";
+            color: Theme.text-3;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+
+            Button {
+                text: "Browse files";
+                icon: Icons.file;
+                kind: ButtonKind.primary;
+                control-height: 32px;
+                clicked => {
+                    Upload.add-files();
+                }
+            }
+
+            Button {
+                text: "Browse folder";
+                icon: Icons.folder;
+                control-height: 32px;
+                clicked => {
+                    Upload.add-folder();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 6px;
+
+            DestinationLine { }
+        }
+    }
+}
+
+component Totals inherits HorizontalLayout {
+    padding-left: 16px;
+    padding-right: 16px;
+    spacing: 14px;
+
+    Text {
+        text: Upload.percent;
+        color: Theme.text;
+        font-size: 16px;
+        font-weight: 600;
+        vertical-alignment: center;
+        width: 46px;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+
+        Progress {
+            value: Upload.fraction;
+            thickness: 6px;
+            color: Upload.paused ? Theme.warning : Theme.accent;
+        }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 0;
+
+        for text in [Upload.amount, Upload.speed, Upload.left]: Figure {
+            text: text;
+        }
+    }
+
+    Rectangle {
+        width: 1px;
+        height: 16px;
+        y: 14px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 0;
+
+        for entry in [
+            { text: Upload.done, color: Theme.success },
+            { text: Upload.failed, color: Theme.danger },
+            { text: Upload.active, color: Theme.accent-text },
+            { text: Upload.waiting, color: Theme.text-2 },
+            { text: Upload.skipped, color: Theme.text-3 },
+            { text: Upload.cancelled, color: Theme.text-3 },
+        ]: Figure {
+            text: entry.text;
+            color: entry.color;
+            weight: 500;
+        }
+    }
+}
+
+export component UploadPage inherits Rectangle {
+    background: Theme.background;
+
+    if Upload.count == 0: VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        EmptyState {
+            vertical-stretch: 1;
+        }
+
+        if Upload.editing: DestinationForm { }
+    }
+
+    if Upload.count > 0: VerticalLayout {
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+
+            Button {
+                text: "Files";
+                icon: Icons.plus;
+                tip: "Add files";
+                clicked => {
+                    Upload.add-files();
+                }
+            }
+
+            Button {
+                text: "Folder";
+                icon: Icons.plus;
+                tip: "Add a folder";
+                clicked => {
+                    Upload.add-folder();
+                }
+            }
+
+            Text {
+                text: "or drop anywhere";
+                color: Theme.text-3;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+
+            DestinationLine {
+                horizontal-stretch: 0;
+            }
+        }
+
+        if Upload.editing: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 12px;
+
+            DestinationForm { }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 12px;
+
+            Card {
+                border-color: Upload.dragging ? Theme.accent-text : Theme.border;
+
+                VerticalLayout {
+                    padding: 1px;
+
+                    HorizontalLayout {
+                        height: 44px;
+                        padding-left: 14px;
+                        padding-right: 12px;
+                        spacing: 8px;
+
+                        SectionLabel {
+                            text: "QUEUE";
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+
+                            CountPill {
+                                text: Upload.count;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+
+                        if Upload.can-upload: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: "Upload all";
+                                icon: Icons.upload;
+                                kind: ButtonKind.primary;
+                                clicked => {
+                                    Upload.upload-all();
+                                }
+                            }
+                        }
+
+                        if Upload.running: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: Upload.paused ? "Resume" : "Pause";
+                                icon: Upload.paused ? Icons.play : Icons.pause;
+                                kind: Upload.paused ? ButtonKind.primary : ButtonKind.normal;
+                                clicked => {
+                                    Upload.pause-or-resume();
+                                }
+                            }
+                        }
+
+                        if Upload.running: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: "Cancel all";
+                                icon: Icons.close;
+                                clicked => {
+                                    Upload.cancel-all();
+                                }
+                            }
+                        }
+
+                        if Upload.can-retry: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: "Retry failed";
+                                icon: Icons.refresh;
+                                kind: ButtonKind.danger;
+                                clicked => {
+                                    Upload.retry-failed();
+                                }
+                            }
+                        }
+
+                        if Upload.can-clear: VerticalLayout {
+                            alignment: center;
+
+                            Button {
+                                text: "Clear completed";
+                                clicked => {
+                                    Upload.clear-completed();
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    ListView {
+                        vertical-stretch: 1;
+
+                        for row in Upload.rows: Row {
+                            entry: row;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        Rectangle {
+            height: 44px;
+            background: Theme.surface;
+
+            Totals { }
+        }
+    }
+
+    // Drawn above everything, so that the whole page shows that it accepts the files.
+    if Upload.dragging: Rectangle {
+        background: Theme.accent.with-alpha(0.08);
+        border-width: 2px;
+        border-color: Theme.accent-text;
+
+        if Upload.count > 0: Rectangle {
+            width: 260px;
+            height: 56px;
+            border-radius: 8px;
+            background: Theme.elevated;
+            border-width: 1px;
+            border-color: Theme.accent-border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: Theme.shadow;
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Icon {
+                        source: Icons.cloud-upload;
+                        size: 20px;
+                        color: Theme.accent-text;
+                    }
+                }
+
+                Label {
+                    text: "Drop to add to the queue";
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,358 @@
+import { Theme, Layers } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Icon, IconButton, Button, ButtonKind, TextField, CheckBox, Hint, Label } from "controls.slint";
+import { ScrollView } from "std-widgets.slint";
+
+export struct DialogButton {
+    text: string,
+    kind: ButtonKind,
+}
+
+export struct DialogData {
+    title: string,
+    message: string,
+    // Shown in a box of its own, such as an object key or a link.
+    subject: string,
+    details: string,
+    is-error: bool,
+    buttons: [DialogButton],
+    option: string,
+    has-input: bool,
+    input-label: string,
+    input: string,
+    placeholder: string,
+    hint: string,
+    // How much of the input is selected at first. Less than zero selects everything.
+    selection: int,
+    mono: bool,
+}
+
+export global Dialogs {
+    // Holds the visible dialog, or nothing.
+    in property <[DialogData]> shown;
+    in property <string> error;
+    // Button -1 is Escape or the close button.
+    callback closed(int, string, bool);
+    // Checks the input after every change.
+    callback edited(string);
+}
+
+export struct Toast {
+    id: int,
+    text: string,
+    is-error: bool,
+}
+
+export global Toasts {
+    in property <[Toast]> items;
+    callback dismiss(int);
+}
+
+export component DialogLayer inherits Rectangle {
+    in property <DialogData> data;
+    background: Theme.scrim;
+    property <bool> option-checked;
+    property <bool> show-details;
+
+    function close(button: int) {
+        Dialogs.closed(button, input.text, root.option-checked);
+    }
+
+    // Nothing behind the dialog can be clicked.
+    TouchArea { }
+
+    init => {
+        if root.data.has-input {
+            input.take-focus();
+            if root.data.selection < 0 {
+                input.select-all();
+            } else {
+                input.select-start(root.data.selection);
+            }
+        } else {
+            scope.focus();
+        }
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close(-1);
+                return accept;
+            }
+            if event.text == "\n" && Dialogs.error == "" {
+                root.close(0);
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(520px, root.width - 48px);
+            height: min(layout.preferred-height, root.height - 48px);
+            background: Theme.elevated;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: groupbox;
+            accessible-label: root.data.title;
+
+            TouchArea { }
+
+            layout := VerticalLayout {
+                HorizontalLayout {
+                    height: 46px;
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 10px;
+
+                    if root.data.is-error: VerticalLayout {
+                        alignment: center;
+
+                        Icon {
+                            source: Icons.alert;
+                            color: Theme.danger;
+                        }
+                    }
+
+                    Label {
+                        text: root.data.title;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        IconButton {
+                            icon: Icons.close;
+                            label: "Close";
+                            framed: false;
+                            layer: 2;
+                            clicked => {
+                                root.close(-1);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    // The input always takes part in the layout, even if it is empty.
+                    padding-bottom: root.data.has-input ? 18px : 6px;
+                    spacing: 12px;
+
+                    if root.data.message != "": Text {
+                        text: root.data.message;
+                        color: Theme.text-2;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    if root.data.subject != "": Rectangle {
+                        background: Theme.input;
+                        border-radius: 4px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        VerticalLayout {
+                            padding: 10px;
+
+                            Text {
+                                text: root.data.subject;
+                                color: Theme.text;
+                                font-family: Theme.mono;
+                                font-size: 12px;
+                                wrap: char-wrap;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        visible: root.data.has-input;
+                        height: root.data.has-input ? self.preferred-height : 0px;
+                        spacing: 6px;
+
+                        Text {
+                            text: root.data.input-label;
+                            color: Theme.text-2;
+                            font-size: 12px;
+                            font-weight: 500;
+                        }
+
+                        input := TextField {
+                            text: root.data.input;
+                            label: root.data.input-label;
+                            placeholder: root.data.placeholder;
+                            mono: root.data.mono;
+                            has-error: Dialogs.error != "";
+                            enabled: root.data.has-input;
+                            layer: 2;
+                            edited(text) => {
+                                Dialogs.edited(text);
+                            }
+                            accepted => {
+                                if Dialogs.error == "" {
+                                    root.close(0);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: Dialogs.error != "" ? Dialogs.error : root.data.hint;
+                            color: Dialogs.error != "" ? Theme.danger : Theme.text-3;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.data.option != "": CheckBox {
+                        text: root.data.option;
+                        checked: root.option-checked;
+                        layer: 2;
+                        toggled(checked) => {
+                            root.option-checked = checked;
+                        }
+                    }
+
+                    if root.data.details != "": VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            alignment: start;
+
+                            Button {
+                                text: root.show-details ? "Hide details" : "Show details";
+                                layer: 2;
+                                clicked => {
+                                    root.show-details = !root.show-details;
+                                }
+                            }
+                        }
+
+                        if root.show-details: Rectangle {
+                            height: 150px;
+                            background: Theme.input;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            ScrollView {
+                                x: 1px;
+                                y: 1px;
+                                width: parent.width - 2px;
+                                height: parent.height - 2px;
+                                content-width: self.visible-width;
+                                content-height: details-text.preferred-height;
+
+                                VerticalLayout {
+                                    padding: 10px;
+
+                                    details-text := TextInput {
+                                        text: root.data.details;
+                                        read-only: true;
+                                        single-line: false;
+                                        color: Theme.text-2;
+                                        selection-background-color: Theme.accent;
+                                        selection-foreground-color: white;
+                                        font-family: Theme.mono;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-right: 18px;
+                    spacing: 8px;
+                    alignment: end;
+
+                    // The main button is the first in the data and the last on screen.
+                    for index in root.data.buttons.length: Button {
+                        property <int> which: root.data.buttons.length - 1 - index;
+                        text: root.data.buttons[self.which].text;
+                        kind: root.data.buttons[self.which].kind;
+                        enabled: self.which != 0 || Dialogs.error == "";
+                        control-height: 32px;
+                        layer: 2;
+                        clicked => {
+                            root.close(self.which);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ToastLayer inherits VerticalLayout {
+    alignment: end;
+    spacing: 8px;
+
+    for toast in Toasts.items: Rectangle {
+        height: 40px;
+        background: Theme.elevated;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: (toast.is-error ? Theme.danger : Theme.success).with-alpha(0.5);
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.shadow;
+        accessible-role: text;
+        accessible-label: toast.text;
+
+        TouchArea { }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+
+                Icon {
+                    source: toast.is-error ? Icons.alert : Icons.check;
+                    color: toast.is-error ? Theme.danger : Theme.success;
+                }
+            }
+
+            Label {
+                text: toast.text;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    icon: Icons.close;
+                    label: "Dismiss";
+                    framed: false;
+                    clicked => {
+                        Toasts.dismiss(toast.id);
+                    }
+                }
+            }
+        }
+    }
+}

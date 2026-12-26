@@ -1,0 +1,63 @@
+//! Short messages in the corner of the window.
+
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use slint::{ComponentHandle, Model, ModelRc, Timer, VecModel};
+
+use crate::{MainWindow, Toast, Toasts, app::App};
+
+const MOST: usize = 4;
+
+#[derive(Default)]
+pub struct State {
+    items: Rc<VecModel<Toast>>,
+    next_id: Cell<i32>,
+}
+
+impl App {
+    pub fn connect_toasts(self: &Rc<Self>, window: &MainWindow) {
+        let toasts = window.global::<Toasts>();
+        toasts.set_items(ModelRc::from(self.toasts.items.clone()));
+        let app = Rc::downgrade(self);
+        toasts.on_dismiss(move |id| {
+            if let Some(app) = app.upgrade() {
+                app.dismiss_toast(id);
+            }
+        });
+    }
+
+    pub fn show_success(self: &Rc<Self>, text: impl Into<String>) {
+        self.show_toast(text.into(), false, Duration::from_secs(4));
+    }
+
+    pub fn show_error(self: &Rc<Self>, text: impl Into<String>) {
+        self.show_toast(text.into(), true, Duration::from_secs(9));
+    }
+
+    fn show_toast(self: &Rc<Self>, text: String, is_error: bool, time: Duration) {
+        let state = &self.toasts;
+        let id = state.next_id.get();
+        state.next_id.set(id + 1);
+        while state.items.row_count() >= MOST {
+            state.items.remove(0);
+        }
+        state.items.push(Toast {
+            id,
+            text: text.into(),
+            is_error,
+        });
+        let app = Rc::downgrade(self);
+        Timer::single_shot(time, move || {
+            if let Some(app) = app.upgrade() {
+                app.dismiss_toast(id);
+            }
+        });
+    }
+
+    fn dismiss_toast(&self, id: i32) {
+        let items = &self.toasts.items;
+        if let Some(index) = items.iter().position(|toast| toast.id == id) {
+            items.remove(index);
+        }
+    }
+}

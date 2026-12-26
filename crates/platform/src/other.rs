@@ -1,6 +1,10 @@
 //! Stand-ins for systems other than Windows.
 
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
 
 use uploader_core::{credentials::CredentialSet, logging::Log, paths::AppPaths};
 
@@ -8,27 +12,37 @@ pub fn app_paths() -> Result<AppPaths, String> {
     Err("There is no data folder on this system.".to_owned())
 }
 
-/// Never writes credentials to disk, because there is nothing here to encrypt them.
-pub struct CredentialFile;
+/// Keeps credentials in memory only, because there is nothing here to encrypt a file with.
+pub struct CredentialFile(PathBuf);
+
+static CREDENTIALS: Mutex<BTreeMap<PathBuf, CredentialSet>> = Mutex::new(BTreeMap::new());
+
+fn credentials() -> MutexGuard<'static, BTreeMap<PathBuf, CredentialSet>> {
+    CREDENTIALS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
 
 impl CredentialFile {
-    pub fn new(_: impl Into<PathBuf>) -> Self {
-        Self
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self(path.into())
     }
 
     pub fn load(&self, _: &str, _: &Log) -> Result<CredentialSet, crate::LoadError> {
-        Ok(CredentialSet::default())
+        Ok(credentials().get(&self.0).cloned().unwrap_or_default())
     }
 
     pub fn set_aside(&self) -> std::io::Result<()> {
-        Ok(())
+        self.clear()
     }
 
-    pub fn save(&self, _: &CredentialSet) -> std::io::Result<()> {
+    pub fn save(&self, set: &CredentialSet) -> std::io::Result<()> {
+        credentials().insert(self.0.clone(), set.clone());
         Ok(())
     }
 
     pub fn clear(&self) -> std::io::Result<()> {
+        credentials().remove(&self.0);
         Ok(())
     }
 }

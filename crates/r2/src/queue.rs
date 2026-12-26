@@ -16,8 +16,7 @@ use std::{
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 use uploader_core::{
-    logging::Log, object_key, paths, progress::SpeedEstimator, settings::Settings, text, time,
-    upload_state::UploadStateStore,
+    logging::Log, object_key, paths, settings::Settings, text, time, upload_state::UploadStateStore,
 };
 
 use crate::{
@@ -197,7 +196,6 @@ struct State {
     changed: BTreeSet<ItemId>,
     order_changed: bool,
     run: Option<Run>,
-    speed: SpeedEstimator,
     run_time: Duration,
     run_started: Option<Instant>,
 }
@@ -236,7 +234,6 @@ impl Queue {
                 changed: BTreeSet::new(),
                 order_changed: false,
                 run: None,
-                speed: SpeedEstimator::new(0, Instant::now()),
                 run_time: Duration::ZERO,
                 run_started: None,
             }),
@@ -383,11 +380,15 @@ impl Queue {
                 Status::Skipped => totals.skipped += 1,
                 Status::Cancelled => totals.cancelled += 1,
                 Status::Queued => totals.queued += 1,
-                _ => totals.active += 1,
+                _ => {
+                    totals.active += 1;
+                    // Not an average of the run, because that would include the time spent on questions.
+                    totals.bytes_per_second += item.bytes_per_second;
+                }
             }
         }
-        if state.run.is_some() && !self.is_paused() {
-            totals.bytes_per_second = state.speed.bytes_per_second();
+        if state.run.is_none() || self.is_paused() {
+            totals.bytes_per_second = 0.0;
         }
         totals
     }
@@ -417,8 +418,6 @@ impl Queue {
                 cancel: cancel.clone(),
                 stopping: false,
             });
-            let done = state.entries.iter().map(|entry| entry.item.done).sum();
-            state.speed = SpeedEstimator::new(done, Instant::now());
             state.run_time = Duration::ZERO;
             state.run_started = Some(Instant::now());
             // Changed together with `run`, so that a run that just ended cannot undo it.
@@ -563,11 +562,6 @@ impl Queue {
     }
 
     fn on_event(&self, id: ItemId, event: Event) {
-        if let Event::Progress { .. } = event {
-            let mut state = self.lock();
-            let done = state.entries.iter().map(|entry| entry.item.done).sum();
-            state.speed.report(done, Instant::now());
-        }
         self.update(id, |item| match event {
             Event::Key(key) => item.key = key,
             Event::Uploading => {
@@ -605,7 +599,6 @@ impl Queue {
         if state.run.is_none() || self.0.paused.send_replace(true) {
             return;
         }
-        state.speed.mark_idle(Instant::now());
         let State {
             entries, changed, ..
         } = &mut *state;
@@ -629,7 +622,6 @@ impl Queue {
         if !self.0.paused.send_replace(false) {
             return;
         }
-        state.speed.mark_idle(Instant::now());
         let State {
             entries, changed, ..
         } = &mut *state;

@@ -1,0 +1,230 @@
+//! The test program. None of this is part of a normal build.
+//!
+//! Usage: `CloudflareR2Uploader --demo`, or `--self-test <folder for screenshots>`.
+//! `R2_TEST_DATA` is the data folder and is required, so that a test can never touch the real one.
+//! `R2_TEST_INSTANCE` separates this copy from others.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use fake_r2::{
+    ACCESS_KEY, BUCKET, FakeR2, SECRET_KEY,
+    faults::{Fault, Faults, Rule},
+};
+use slint::{ComponentHandle, Model, Timer};
+use uploader_core::{
+    credentials::{CredentialSet, Credentials},
+    logging::Log,
+    paths::AppPaths,
+    settings::{BucketProfile, Settings, SettingsStore},
+};
+use uploader_platform::CredentialFile;
+
+use crate::{MainWindow, Page, Setup, Shell, Theme, app::App};
+
+mod activity;
+mod files;
+mod settings;
+mod upload;
+
+const DATA: &str = "R2_TEST_DATA";
+const INSTANCE: &str = "R2_TEST_INSTANCE";
+
+thread_local! {
+    static SERVER: std::cell::OnceCell<Rc<FakeR2>> = const { std::cell::OnceCell::new() };
+}
+
+fn argument(name: &str) -> Option<Option<String>> {
+    let mut arguments = std::env::args().skip_while(|argument| argument != name);
+    arguments.next()?;
+    Some(arguments.next())
+}
+
+pub fn setup() -> Result<Setup, String> {
+    let data = std::env::var_os(DATA)
+        .filter(|folder| !folder.is_empty())
+        .ok_or(format!(
+            "This is a test program. Set {DATA} to an empty folder."
+        ))?;
+    let paths = AppPaths::new(PathBuf::from(data));
+    if argument("--demo").is_some() || argument("--self-test").is_some() {
+        start_server(&paths)?;
+    }
+    let instance = std::env::var(INSTANCE).unwrap_or_else(|_| "test".to_owned());
+    Ok(Setup {
+        paths,
+        instance: Some(instance),
+    })
+}
+
+/// Starts a server with example objects and writes settings for it.
+fn start_server(paths: &AppPaths) -> Result<(), String> {
+    let error = |error: std::io::Error| error.to_string();
+    // Lasts as long as the program.
+    let runtime = Box::leak(Box::new(tokio::runtime::Runtime::new().map_err(error)?));
+    let server = runtime.block_on(FakeR2::start(0));
+    let server = server.map_err(error)?;
+    fake_r2::samples::fill(&server);
+    fs::create_dir_all(paths.root()).map_err(error)?;
+    let log = Log::new(paths.log_dir(), 1);
+    let store = SettingsStore::new(paths.settings_file());
+    let (mut settings, _) = store.load(&log);
+    // The port is another one each time.
+    let profile = BucketProfile {
+        id: "0f0f0f0f-0000-4000-8000-000000000001".to_owned(),
+        account_id: "0123456789abcdef0123456789abcdef".to_owned(),
+        bucket_name: BUCKET.to_owned(),
+        custom_endpoint: server.endpoint(),
+        public_base_url: "https://cdn.example.com".to_owned(),
+        ..Default::default()
+    };
+    let mut broken = profile.clone();
+    broken.id = "0f0f0f0f-0000-4000-8000-000000000002".to_owned();
+    broken.bucket_name = "missing-bucket".to_owned();
+    let mut credentials = CredentialSet::default();
+    for profile in [&profile, &broken] {
+        credentials.set(&profile.id, Credentials::new(ACCESS_KEY, SECRET_KEY));
+    }
+    settings.active_bucket_profile_id = profile.id.clone();
+    settings.bucket_profiles = vec![profile, broken];
+    settings.remember_credentials = true;
+    settings.multipart_threshold_mib = Settings::default().multipart_threshold_mib.min(8);
+    settings.part_size_mib = 5;
+    store.save(&mut settings).map_err(error)?;
+    let file = CredentialFile::new(paths.credentials_file());
+    file.save(&credentials).map_err(error)?;
+    SERVER.with(|cell| cell.set(Rc::new(server)).ok());
+    Ok(())
+}
+
+pub fn start(app: &Rc<App>) {
+    let Some(folder) = argument("--self-test") else {
+        return;
+    };
+    let folder = PathBuf::from(folder.unwrap_or_else(|| "screenshots".to_owned()));
+    let app = app.clone();
+    app.clone().spawn(async move {
+        let test = SelfTest {
+            server: SERVER.with(|server| server.get().unwrap().clone()),
+            app,
+            folder,
+        };
+        fs::create_dir_all(&test.folder).unwrap();
+        test.run().await;
+        test.say("Everything worked.");
+        let _ = slint::quit_event_loop();
+    });
+}
+
+/// Uses the real app like a person would, against the server above, and saves what it looks like.
+struct SelfTest {
+    app: Rc<App>,
+    server: Rc<FakeR2>,
+    folder: PathBuf,
+}
+
+async fn pause(milliseconds: u64) {
+    let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+    Timer::single_shot(Duration::from_millis(milliseconds), move || {
+        let _ = sender.send(());
+    });
+    let _ = receiver.await;
+}
+
+impl SelfTest {
+    fn say(&self, text: &str) {
+        println!("{text}");
+        // A release build has no console.
+        let path = self.folder.join("self-test.txt");
+        let file = fs::File::options().create(true).append(true).open(path);
+        std::io::Write::write_all(&mut file.unwrap(), format!("{text}\n").as_bytes()).unwrap();
+    }
+
+    fn window(&self) -> MainWindow {
+        self.app.window().expect("the window is open")
+    }
+
+    async fn until(&self, what: &str, condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            if start.elapsed() > Duration::from_secs(30) {
+                self.shot("failure").await;
+                self.say(&format!("FAILED, this never happened: {what}"));
+                std::process::exit(1);
+            }
+            pause(20).await;
+        }
+        self.say(&format!("ok: {what}"));
+    }
+
+    async fn shot(&self, name: &str) {
+        pause(150).await;
+        let window = self.window();
+        let theme = window.global::<Theme>();
+        let before = theme.get_dark();
+        for (is_dark, suffix) in [(true, "dark"), (false, "light")] {
+            theme.set_dark(is_dark);
+            pause(150).await;
+            let image = window.window().take_snapshot().unwrap();
+            let path = self.folder.join(format!("{name}-{suffix}.png"));
+            save_png(&path, image.width(), image.height(), image.as_bytes());
+        }
+        theme.set_dark(before);
+    }
+
+    fn file(&self, name: &str, size: usize) -> PathBuf {
+        let path = self.app.paths.root().join("sample files").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, vec![7; size]).unwrap();
+        path
+    }
+
+    fn dialog_is(&self, title: &str) -> bool {
+        self.app.dialog_title().as_deref() == Some(title)
+    }
+
+    fn answer(&self, button: i32, text: &str, option: bool) {
+        let window = self.window();
+        let dialogs = window.global::<crate::Dialogs>();
+        dialogs.invoke_closed(button, text.into(), option);
+    }
+
+    /// `--only <page>` runs one part.
+    async fn run(&self) {
+        let only = argument("--only").flatten();
+        let wants = |page: &str| only.as_deref().is_none_or(|only| only == page);
+        self.until("the header says Connected", || {
+            self.window().global::<Shell>().get_connection_text() == "Connected"
+        })
+        .await;
+        if wants("upload") {
+            self.upload_page().await;
+        }
+        if wants("files") {
+            self.app.show_page(Page::Files);
+            self.files_page().await;
+        }
+        if wants("activity") {
+            self.app.show_page(Page::Activity);
+            self.activity_page().await;
+        }
+        if wants("settings") {
+            self.settings_page().await;
+        }
+    }
+}
+
+fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
+    let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(rgba)
+        .unwrap();
+}

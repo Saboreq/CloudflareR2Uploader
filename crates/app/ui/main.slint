@@ -1,0 +1,354 @@
+import { Theme, Layers } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, ComboBox, Label, Clickable, CountPill
+} from "controls.slint";
+import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, DialogData, DialogButton } from "dialogs.slint";
+import { UploadPage, Upload, UploadRow, RowState } from "upload.slint";
+import { FilesPage, Files } from "files.slint";
+import { ActivityPage, Activity } from "activity.slint";
+import { SettingsPage, SettingsForm } from "settings.slint";
+import { Inspector } from "inspector.slint";
+// Everything Rust uses, one line per page.
+export { Files }
+export { Inspector }
+export { Activity }
+export { SettingsForm }
+import { Palette } from "std-widgets.slint";
+import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Regular.ttf";
+import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Medium.ttf";
+import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-SemiBold.ttf";
+import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Bold.ttf";
+
+export { Theme, Layers, Dialogs, Toasts, Toast, DialogData, DialogButton, Upload, UploadRow, RowState, ButtonKind }
+
+export enum Page { upload, files, activity }
+
+export enum ConnectionState { not-configured, checking, connected, failed }
+
+export global Shell {
+    in property <string> title;
+    in-out property <Page> page: Page.upload;
+    in property <ConnectionState> connection;
+    in property <string> connection-text;
+    in property <string> account;
+    in property <[string]> buckets;
+    in property <int> bucket;
+    in property <int> unread;
+    // Turned on when the page is finished.
+    out property <bool> has-files: false;
+    out property <bool> has-activity: false;
+    callback page-changed(Page);
+    callback select-bucket(int);
+    callback open-settings();
+    callback check-connection();
+}
+
+component Tab {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active;
+    in property <int> count;
+    callback clicked <=> area.clicked;
+
+    horizontal-stretch: 0;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        label: root.text;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: root.icon;
+                size: 14px;
+                color: root.active ? Theme.accent-text : Theme.text-2;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.active || area.hovered ? Theme.text : Theme.text-2;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        if root.count > 0: VerticalLayout {
+            alignment: center;
+
+            CountPill {
+                text: root.count > 99 ? "99+" : root.count;
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.active ? Theme.accent-text : transparent;
+    }
+}
+
+component Header inherits Rectangle {
+    background: Theme.surface;
+    height: 52px;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.accent-border;
+                background: Theme.accent-wash;
+
+                Icon {
+                    source: Icons.cloud;
+                    color: Theme.accent-text;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Shell.connection == ConnectionState.connected ? Theme.success
+                    : Shell.connection == ConnectionState.failed ? Theme.danger
+                    : Shell.connection == ConnectionState.checking ? Theme.warning
+                    : Theme.text-3;
+            }
+        }
+
+        Label {
+            text: Shell.connection-text;
+            font-weight: 600;
+            color: Shell.connection == ConnectionState.connected ? Theme.success
+                : Shell.connection == ConnectionState.failed ? Theme.danger : Theme.text;
+        }
+
+        Label {
+            text: Shell.account;
+            color: Theme.text-3;
+            font-size: 12px;
+        }
+
+        if Shell.connection == ConnectionState.failed: VerticalLayout {
+            alignment: center;
+
+            Button {
+                text: "Check again";
+                clicked => {
+                    Shell.check-connection();
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: "Bucket";
+            color: Theme.text-3;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            ComboBox {
+                width: 210px;
+                label: "Bucket";
+                icon: Icons.bucket;
+                model: Shell.buckets;
+                current: Shell.bucket;
+                selected(index) => {
+                    Shell.select-bucket(index);
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Button {
+                text: "Settings";
+                icon: Icons.settings;
+                control-height: Theme.input-height;
+                clicked => {
+                    Shell.open-settings();
+                }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: Shell.title;
+    icon: @image-url("app.png");
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Theme.background;
+    default-font-family: "Inter";
+    default-font-size: 13px;
+
+    property <bool> dark: Theme.dark;
+
+    init => {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed dark => {
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    function show-page(page: Page) {
+        Shell.page = page;
+        Shell.page-changed(page);
+    }
+
+    VerticalLayout {
+        Header { }
+
+        Rectangle {
+            background: Theme.surface;
+            height: 38px;
+
+            HorizontalLayout {
+                padding-left: 6px;
+                alignment: start;
+
+                Tab {
+                    text: "Upload";
+                    icon: Icons.upload;
+                    active: Shell.page == Page.upload;
+                    clicked => {
+                        root.show-page(Page.upload);
+                    }
+                }
+
+                if Shell.has-files: Tab {
+                    text: "Files";
+                    icon: Icons.folder;
+                    active: Shell.page == Page.files;
+                    clicked => {
+                        root.show-page(Page.files);
+                    }
+                }
+
+                if Shell.has-activity: Tab {
+                    text: "Activity";
+                    icon: Icons.clock;
+                    active: Shell.page == Page.activity;
+                    count: Shell.unread;
+                    clicked => {
+                        root.show-page(Page.activity);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if Shell.page == Page.upload: UploadPage {
+                width: 100%;
+                height: 100%;
+            }
+
+            if Shell.page == Page.files: FilesPage {
+                width: 100%;
+                height: 100%;
+            }
+
+            if Shell.page == Page.activity: ActivityPage {
+                width: 100%;
+                height: 100%;
+            }
+        }
+    }
+
+    if Layers.settings: SettingsPage {
+        width: 100%;
+        height: 100%;
+    }
+
+    ToastLayer {
+        x: root.width - self.width - 16px;
+        y: 0px;
+        width: min(380px, root.width - 32px);
+        height: root.height - 60px;
+    }
+
+    for data in Dialogs.shown: DialogLayer {
+        width: 100%;
+        height: 100%;
+        data: data;
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    in property <string> summary;
+    callback open();
+    callback exit();
+
+    icon: @image-url("app.png");
+    tooltip: "Cloudflare R2 Uploader";
+    clicked => {
+        root.open();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Open Cloudflare R2 Uploader";
+            activated => {
+                root.open();
+            }
+        }
+
+        MenuItem {
+            title: root.summary;
+            enabled: false;
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Exit";
+            activated => {
+                root.exit();
+            }
+        }
+    }
+}

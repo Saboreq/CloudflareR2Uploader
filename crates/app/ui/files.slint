@@ -1,0 +1,11 @@
+import { Theme } from "theme.slint";
+import { Inspector, InspectorPanel } from "inspector.slint";
+
+export global Files {
+}
+
+export component FilesPage inherits Rectangle {
+    background: Theme.background;
+
+    InspectorPanel { }
+}

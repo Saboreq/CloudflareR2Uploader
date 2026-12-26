@@ -21,7 +21,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         shell: pwsh
@@ -53,16 +53,51 @@ jobs:
           & target/dotnet/Fixtures.exe verify-protected target/exchange/from-rust
           if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
       - name: Release build
-        run: cargo build --workspace --release --locked
-      - name: Collect the programs
         run: |
+          cargo build --workspace --release --locked
+          if ($LASTEXITCODE) { throw 'The build failed.' }
           New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item target/release/*.exe package
-          Get-ChildItem package -File | ForEach-Object {
+      - name: Build the separate test program
+        run: |
+          cargo build -p uploader-app --features test-build --release --locked
+          if ($LASTEXITCODE) { throw 'The build failed.' }
+          Copy-Item target/release/CloudflareR2Uploader.exe package/CloudflareR2Uploader-test.exe
+      - name: The normal program contains nothing of the test program
+        run: |
+          $features = cargo tree -p uploader-app -e features --locked | Out-String
+          if ($LASTEXITCODE -or $features -match 'test-build|fake-r2') { throw 'A test feature is on in the normal build.' }
+          $latin1 = [Text.Encoding]::Latin1
+          $normal = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader.exe", $latin1)
+          $test = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader-test.exe", $latin1)
+          foreach ($marker in 'R2_TEST_DATA', 'R2_TEST_INSTANCE', '--self-test', 'fake-secret-key') {
+            if ($normal.Contains($marker)) { throw "The normal program contains $marker." }
+            if (-not $test.Contains($marker)) { throw "$marker proves nothing, because the test program lacks it too." }
+          }
+          $env:R2_TEST_DATA = "$PWD/target/must-stay-empty"
+          New-Item -ItemType Directory $env:R2_TEST_DATA | Out-Null
+          $app = Start-Process package/CloudflareR2Uploader.exe '--background' -PassThru
+          Start-Sleep 5
+          if ($app.HasExited) { throw "The normal program ended with code $($app.ExitCode)." }
+          $app.Kill()
+          if (Get-ChildItem $env:R2_TEST_DATA) { throw 'The normal program used the test folder.' }
+      - name: Use the app and save screenshots
+        run: |
+          $env:R2_TEST_DATA = "$PWD/target/self-test"
+          $app = Start-Process package/CloudflareR2Uploader-test.exe '--self-test', 'package/screenshots' -PassThru -RedirectStandardError target/self-test-errors.txt
+          $ended = $app.WaitForExit(300000)
+          Get-Content package/screenshots/self-test.txt, target/self-test-errors.txt -ErrorAction Continue
+          if (-not $ended) { $app.Kill(); throw 'The self test did not end.' }
+          if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
+      - name: Checksums
+        if: always()
+        run: |
+          Get-ChildItem package -File -Filter *.exe | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
           } | Set-Content package/SHA256SUMS.txt
           Get-Content package/SHA256SUMS.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
         with:
           name: rust-windows
           path: package
