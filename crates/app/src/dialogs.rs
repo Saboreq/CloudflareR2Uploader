@@ -58,7 +58,6 @@ impl Dialog {
         Self::new(title, message).buttons(&[("Close", ButtonKind::Normal)])
     }
 
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn error(error: &Error) -> Self {
         let explanation = error.explain();
         let mut dialog = Self::message(explanation.headline, explanation.detail);
@@ -84,7 +83,6 @@ impl Dialog {
 
     /// Adds a text field. `selection` is how much of the text is selected at first, or nothing for all of
     /// it. `check` returns what is wrong with a text, and the main button stays off until it is fine.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn input(
         mut self,
         label: &str,

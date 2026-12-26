@@ -8,6 +8,7 @@ mod dialogs;
 mod files;
 mod files_in;
 mod fonts;
+mod inspector;
 mod settings;
 mod shell;
 #[cfg(feature = "test-build")]
@@ -43,6 +44,10 @@ impl Setup {
 }
 
 fn main() {
+    // Before anything else, because the preview process must not touch settings or windows.
+    if inspector::worker::run_if_asked() {
+        return;
+    }
     if let Err(error) = run() {
         // Only seen when started from a console. Everything later goes to the log.
         eprintln!("Cloudflare R2 Uploader could not start: {error}");

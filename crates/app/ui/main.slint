@@ -5,13 +5,15 @@ import {
 } from "controls.slint";
 import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, DialogData, DialogButton } from "dialogs.slint";
 import { UploadPage, Upload, UploadRow, RowState } from "upload.slint";
-import { FilesPage, Files } from "files.slint";
+import { FilesPage, Files, Crumb } from "files.slint";
 import { ActivityPage, Activity } from "activity.slint";
 import { SettingsPage, SettingsForm } from "settings.slint";
-import { Inspector } from "inspector.slint";
+import {
+    Inspector, FileRow, FileKind, MetaEntry, MetaGroup, TypeCount, PreviewState
+} from "inspector.slint";
 // Everything Rust uses, one line per page.
-export { Files }
-export { Inspector }
+export { Files, Crumb }
+export { Inspector, FileRow, FileKind, MetaEntry, MetaGroup, TypeCount, PreviewState }
 export { Activity }
 export { SettingsForm }
 import { Palette } from "std-widgets.slint";
@@ -36,7 +38,7 @@ export global Shell {
     in property <int> bucket;
     in property <int> unread;
     // Turned on when the page is finished.
-    out property <bool> has-files: false;
+    out property <bool> has-files: true;
     out property <bool> has-activity: false;
     callback page-changed(Page);
     callback select-bucket(int);

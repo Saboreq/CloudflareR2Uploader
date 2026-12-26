@@ -23,8 +23,8 @@ use uploader_platform::{CredentialFile, Launch, LoadError};
 use uploader_r2::{client::Connection, error::Error};
 
 use crate::{
-    Layers, MainWindow, Theme as Colors, Tray, activity, dialogs, files, settings, shell, toasts,
-    updates, upload,
+    Layers, MainWindow, Theme as Colors, Tray, activity, dialogs, files, inspector, settings,
+    shell, toasts, updates, upload,
 };
 
 thread_local! {
@@ -44,7 +44,6 @@ pub fn on_ui(action: impl FnOnce(Rc<App>) + Send + 'static) {
 const STOP_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub struct App {
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub paths: AppPaths,
     pub log: Arc<Log>,
     pub history: Arc<History>,
@@ -67,8 +66,8 @@ pub struct App {
     pub toasts: toasts::State,
     pub shell: shell::State,
     pub upload: upload::State,
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub files: files::State,
+    pub inspector: inspector::State,
     #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub activity: activity::State,
     #[allow(dead_code, reason = "used by the pages of later milestones")]
@@ -121,6 +120,7 @@ impl App {
             shell: Default::default(),
             upload,
             files: Default::default(),
+            inspector: Default::default(),
             activity: Default::default(),
             settings_page: Default::default(),
             updates: Default::default(),
@@ -256,7 +256,6 @@ impl App {
         Connection::new(profile, &credentials, &settings, self.log.clone())
     }
 
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
@@ -284,7 +283,6 @@ impl App {
     }
 
     /// Adds an entry to the history without blocking the user interface.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn record(&self, record: Record) {
         let (history, log) = (self.history.clone(), self.log.clone());
         self.handle.spawn_blocking(move || {
@@ -446,7 +444,8 @@ impl App {
     }
 
     fn close_requested(self: &Rc<Self>) {
-        if self.settings.borrow().close_to_tray || self.upload.queue.is_running() {
+        if self.settings.borrow().close_to_tray || self.upload.queue.is_running() || self.has_job()
+        {
             self.hide_window();
         } else {
             self.exit();
@@ -460,6 +459,7 @@ impl App {
         {
             self.log.error("App.Window", &error.to_string());
         }
+        self.release_preview();
     }
 
     pub fn refresh_tray(&self) {
