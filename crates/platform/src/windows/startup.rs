@@ -11,7 +11,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-use crate::startup_command;
+use crate::{may_start_with_windows, startup_command};
 
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const NAME: PCWSTR = w!("CloudflareR2Uploader");
@@ -51,6 +51,9 @@ pub fn is_enabled() -> bool {
 pub fn set_enabled(enabled: bool) -> Result<(), String> {
     let result = if enabled {
         let path = executable().ok_or("The program's own path is not known.")?;
+        if !may_start_with_windows(&path) {
+            return Err("Only an installed copy can start with Windows.".to_owned());
+        }
         let command = HSTRING::from(startup_command(&path));
         let size = (command.len() + 1) * 2;
         // SAFETY: an `HSTRING` ends with a zero, which `size` includes.

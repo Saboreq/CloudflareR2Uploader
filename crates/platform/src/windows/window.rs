@@ -1,8 +1,11 @@
 //! The title bar and the light or dark setting of Windows.
 
 use windows::Win32::{
-    Foundation::{ERROR_SUCCESS, HWND},
-    Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+    Foundation::{ERROR_SUCCESS, HWND, POINT},
+    Graphics::{
+        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint},
+    },
     System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
 };
 use windows::core::{BOOL, w};
@@ -37,4 +40,15 @@ pub fn system_is_dark() -> bool {
         )
     };
     result != ERROR_SUCCESS || value == 0
+}
+
+/// Whether a window whose corner is here can be reached with the mouse.
+pub fn is_on_screen(x: i32, y: i32) -> bool {
+    // Part of the title bar, because the corner itself is often just outside the screen.
+    let point = POINT {
+        x: x + 60,
+        y: y + 12,
+    };
+    // SAFETY: only looks up a screen.
+    !unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) }.is_invalid()
 }

@@ -50,15 +50,13 @@ impl CredentialFile {
 pub struct SingleInstance;
 
 impl SingleInstance {
-    pub fn acquire(_: Option<&str>) -> Option<Self> {
+    pub fn acquire_or_signal(_: Option<&str>) -> Option<Self> {
         Some(Self)
     }
 
-    pub fn signal(_: Option<&str>) -> bool {
-        false
-    }
-
     pub fn listen(&self, _: impl Fn() + Send + 'static) {}
+
+    pub fn stop_listening(&self) {}
 }
 
 pub mod clipboard {
@@ -95,6 +93,18 @@ pub mod drop_target {
     }
 }
 
+pub mod installer {
+    use std::{fs::File, io, path::Path};
+
+    pub fn open_locked(path: &Path) -> io::Result<File> {
+        File::open(path)
+    }
+
+    pub fn start(_: &Path) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
 pub mod locale {
     use std::cmp::Ordering;
 
@@ -125,15 +135,37 @@ pub mod shell {
     }
 }
 
-pub mod signature {
-    use uploader_core::manifest::Manifest;
-
-    pub fn is_valid_public_key(_: &str) -> bool {
-        false
+pub mod notifications {
+    pub fn attach(_: impl Fn(crate::TrayEvent) + 'static) -> Result<(), String> {
+        Ok(())
     }
 
-    pub fn verify(_: &Manifest, _: &str) -> bool {
-        false
+    pub fn show(_: &str, _: &str, _: bool) -> bool {
+        true
+    }
+}
+
+pub mod signature {
+    use aws_lc_rs::{
+        rsa::PublicKey,
+        signature::{RSA_PSS_2048_8192_SHA256, UnparsedPublicKey},
+    };
+    use uploader_core::manifest::{self, Manifest};
+
+    pub fn is_valid_public_key(encoded: &str) -> bool {
+        manifest::decode_base64(encoded).is_some_and(|der| PublicKey::from_der(&der).is_ok())
+    }
+
+    pub fn verify(manifest: &Manifest, public_key: &str) -> bool {
+        let (Ok(payload), Some(signature), Some(key)) = (
+            manifest.payload(),
+            manifest.signature_bytes(),
+            manifest::decode_base64(public_key),
+        ) else {
+            return false;
+        };
+        let key = UnparsedPublicKey::new(&RSA_PSS_2048_8192_SHA256, key);
+        key.verify(&payload, &signature).is_ok()
     }
 }
 
@@ -149,6 +181,10 @@ pub mod startup {
 
 pub mod window {
     pub fn set_dark_title_bar(_: isize, _: bool) {}
+
+    pub fn is_on_screen(_: i32, _: i32) -> bool {
+        true
+    }
 
     pub fn system_is_dark() -> bool {
         true

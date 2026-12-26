@@ -6,12 +6,29 @@ license.workspace = true
 publish.workspace = true
 description = "Windows features used by Cloudflare R2 Uploader."
 
+[features]
+# Lets a test server on this PC stand in for the one updates come from, and offers keys to sign with. Only
+# the separate test program may turn this on.
+test-build = ["dep:aws-lc-rs"]
+
 [dependencies]
+# Signs updates in tests. The R2 client brings it along in any case.
+aws-lc-rs = { version = "1", optional = true }
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-aws-lc"] }
+aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
+aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 chrono.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["time"] }
 uploader-core.workspace = true
+url.workspace = true
+
+# Takes the place of the cryptography that is part of Windows.
+[target.'cfg(not(windows))'.dependencies]
+aws-lc-rs = "1"
 
 [target.'cfg(windows)'.dependencies]
-sha2.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -37,5 +54,7 @@ windows = { workspace = true, features = [
 windows-core = "0.62"
 zeroize.workspace = true
 
-[target.'cfg(windows)'.dev-dependencies]
+[dev-dependencies]
+aws-lc-rs = "1"
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread"] }
