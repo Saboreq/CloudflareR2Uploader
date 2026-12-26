@@ -28,6 +28,65 @@ $IdleSeconds = 120
 $Readings = 5
 $WindowTimeoutSeconds = 60
 
+# Process.MainWindowHandle is not used: it can return the small, always visible helper window that
+# winit creates, which appears too early and stays after the app has closed to the tray.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class ProofWindows
+{
+    private const uint WM_CLOSE = 0x0010;
+    private const int MinimumWidth = 400;
+
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    // Returns the visible window of the process that is wide enough to be the app's, or zero.
+    public static IntPtr Find(int processId)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, parameter) =>
+        {
+            uint owner;
+            Rect rect;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == (uint)processId && IsWindowVisible(window)
+                && GetWindowRect(window, out rect) && rect.Right - rect.Left >= MinimumWidth)
+            {
+                found = window;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static void Close(IntPtr window)
+    {
+        if (!PostMessageW(window, WM_CLOSE, IntPtr.Zero, IntPtr.Zero)) throw new Win32Exception();
+    }
+}
+'@
+
 $path = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $started = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 
@@ -48,8 +107,7 @@ function Start-App {
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $process = [System.Diagnostics.Process]::Start($info)
     $started.Add($process)
-    # MainWindowHandle finds visible windows only.
-    while ($process.MainWindowHandle -eq [IntPtr]::Zero) {
+    while ([ProofWindows]::Find($process.Id) -eq [IntPtr]::Zero) {
         if ($process.HasExited) {
             throw "$Label exited with code $($process.ExitCode) before it showed a window."
         }
@@ -57,7 +115,6 @@ function Start-App {
             throw "$Label showed no window within $WindowTimeoutSeconds seconds."
         }
         Start-Sleep -Milliseconds 1
-        $process.Refresh()
     }
     [pscustomobject]@{ Process = $process; Milliseconds = $watch.Elapsed.TotalMilliseconds }
 }
@@ -111,12 +168,12 @@ try {
 
     $open = Measure-Memory $app
 
-    $app.Refresh()
-    if (-not $app.CloseMainWindow()) { throw "$Label did not accept the request to close its window." }
+    $window = [ProofWindows]::Find($app.Id)
+    if ($window -eq [IntPtr]::Zero) { throw "$Label has no open window to close." }
+    [ProofWindows]::Close($window)
     Start-Sleep -Seconds 5
-    $app.Refresh()
     if ($app.HasExited) { throw "$Label exited instead of closing to the tray." }
-    if ($app.MainWindowHandle -ne [IntPtr]::Zero) { throw "$Label still shows a window after closing." }
+    if ([ProofWindows]::Find($app.Id) -ne [IntPtr]::Zero) { throw "$Label still shows a window after closing." }
 
     $tray = Measure-Memory $app
 
