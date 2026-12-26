@@ -25,7 +25,7 @@
 - "Check for updates" in the tray opens the settings and starts the check. 1.x only opened the settings.
 - "Start with Windows" in the tray also changes the saved setting, so that the Settings page shows the same.
 - The update address and public key come from `update-source.json` next to the program, as in 1.x. Nothing is compiled in. Without a valid file, updates are off, and a check the user asked for says so.
-- Updates are downloaded with the HTTP client of the R2 engine, so there is no second one. It follows at most five redirects and refuses every address without HTTPS before it connects.
+- Updates are downloaded with the HTTP client of the R2 engine, so there is no second one. The whole milestone makes the Windows release build 227 KB larger (26.1 to 26.3 MB). It follows at most five redirects and refuses every address without HTTPS before it connects.
 - The installer is locked and checked before the uploads are stopped, and stays locked until it runs. In 1.x the uploads were stopped first, even if the installer was then refused.
 - The app starts the installer directly, without the shell.
 - Test servers keep addresses with HTTPS. Only the last step, the connection, goes to a plain server on this PC, and only for host names of running test servers. So the test program checks addresses as strictly as a release.
