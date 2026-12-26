@@ -1,0 +1,21 @@
+[package]
+name = "fake-r2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A local stand-in for Cloudflare R2, for tests only. Never part of a release."
+
+[dependencies]
+bytes = "1"
+chrono.workspace = true
+hmac = "0.13"
+http-body-util = { version = "0.1", features = ["channel"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+md-5 = "0.11"
+percent-encoding = "2"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

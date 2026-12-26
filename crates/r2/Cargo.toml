@@ -1,0 +1,38 @@
+[package]
+name = "uploader-r2"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Uploads, downloads and everything else Cloudflare R2 Uploader does with a bucket."
+
+[features]
+# Allows http://127.0.0.1 as an endpoint. Only the separate test program may turn this on.
+test-build = []
+
+[dependencies]
+aws-sdk-s3 = { version = "1", default-features = false, features = [
+    "default-https-client",
+    "http-1x",
+    "rt-tokio",
+] }
+aws-smithy-runtime-api = "1"
+bytes = "1"
+chrono.workspace = true
+http-body = "1"
+quick-xml = "0.41"
+rand = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
+uploader-core.workspace = true
+url.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+fake-r2.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

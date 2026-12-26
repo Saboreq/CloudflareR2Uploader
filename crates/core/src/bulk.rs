@@ -83,6 +83,16 @@ impl PathPlan {
         }
     }
 
+    /// Keeps the names of the folders `relative` is in, so that no file gets the same one. Call this for
+    /// every object before the first `file`.
+    pub fn reserve_folders(&mut self, relative: &str) {
+        let segments = safe_segments(relative);
+        for end in 1..segments.len() {
+            self.used
+                .insert(text::upper_invariant(&segments[..end].join("/")));
+        }
+    }
+
     pub fn file(&mut self, relative: &str) -> PathBuf {
         let segments = safe_segments(relative);
         let mut path = segments.join("/");
@@ -168,6 +178,19 @@ mod tests {
                 "root/A/F_ (2).TXT",
                 "root/a/f_ (1) (1).txt"
             ]
+        );
+    }
+
+    #[test]
+    fn a_file_never_takes_the_name_of_a_folder() {
+        let mut plan = PathPlan::new("root");
+        for key in ["data", "data/a.txt"] {
+            plan.reserve_folders(key);
+        }
+        assert_eq!(plan.file("Data"), Path::new("root").join("Data (1)"));
+        assert_eq!(
+            plan.file("data/a.txt"),
+            Path::new("root").join("data").join("a.txt")
         );
     }
 

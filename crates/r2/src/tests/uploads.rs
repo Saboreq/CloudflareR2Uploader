@@ -1,0 +1,587 @@
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use fake_r2::faults::{Fault, Rule, slow_down};
+use uploader_core::{settings::OverwriteBehavior, upload_state::UploadStateStore};
+
+use super::*;
+use crate::{
+    queue::{Added, Item, Queue, Scan, Status},
+    upload::{Ask, Decision},
+};
+
+struct Uploads {
+    fixture: Fixture,
+    queue: Queue,
+    finished: Arc<Mutex<Vec<Item>>>,
+    questions: Arc<AtomicUsize>,
+    decision: Decision,
+}
+
+async fn uploads() -> Uploads {
+    let fixture = Fixture::new().await;
+    let finished = Arc::<Mutex<Vec<Item>>>::default();
+    let sink = finished.clone();
+    let queue = Queue::new(
+        tokio::runtime::Handle::current(),
+        Arc::new(UploadStateStore::new(fixture.path("state"))),
+        fixture.log.clone(),
+        || {},
+        move |item| sink.lock().unwrap().push(item),
+    );
+    Uploads {
+        fixture,
+        queue,
+        finished,
+        questions: Arc::default(),
+        decision: Decision::Skip,
+    }
+}
+
+impl Uploads {
+    fn add(&self, name: &str, contents: &[u8]) -> u64 {
+        let path = self.fixture.file(name, contents);
+        self.queue.add(Scan::of(&[path]), &self.fixture.settings);
+        let changes = self.queue.take_changes();
+        *changes.order.unwrap().last().unwrap()
+    }
+
+    fn start(&self) -> bool {
+        let (questions, decision) = (self.questions.clone(), self.decision);
+        let ask: Ask = Arc::new(move |_| {
+            questions.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async move { decision })
+        });
+        self.queue
+            .start(self.fixture.connect(), &self.fixture.settings, ask)
+    }
+
+    async fn run(&self) {
+        assert!(self.start());
+        self.queue.wait_until_idle().await;
+    }
+
+    fn item(&self, id: u64) -> Item {
+        self.queue.item(id).unwrap()
+    }
+
+    fn status(&self, id: u64) -> Status {
+        self.item(id).status
+    }
+
+    /// Waits for a condition that the upload reaches by itself.
+    async fn until(&self, what: &str, condition: impl Fn() -> bool) {
+        for _ in 0..1000 {
+            if condition() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never happened: {what}");
+    }
+
+    fn states(&self) -> usize {
+        self.fixture.names("state").len()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_file_is_uploaded_and_checked() {
+    let u = uploads().await;
+    let id = u.add("zażółć 1.txt", b"hello");
+    u.run().await;
+    let item = u.item(id);
+    assert_eq!(item.status, Status::Completed, "{}", item.error);
+    let object = u.fixture.server.object("zażółć 1.txt").unwrap();
+    assert_eq!(&object.data[..], b"hello");
+    assert_eq!(object.headers["content-type"], "text/plain");
+    assert_eq!(
+        item.public_url.as_deref(),
+        Some("https://cdn.example.com/za%C5%BC%C3%B3%C5%82%C4%87%201.txt")
+    );
+    assert_eq!(
+        u.fixture.server.log(),
+        ["HeadObject", "PutObject", "HeadObject"]
+    );
+    assert_eq!(u.finished.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_file_is_uploaded() {
+    let u = uploads().await;
+    let id = u.add("empty.bin", b"");
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.object("empty.bin").unwrap().data.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_file_is_uploaded_in_parts() {
+    let u = uploads().await;
+    let contents = pattern(17 * MIB + 3);
+    let id = u.add("big.zip", &contents);
+    u.run().await;
+    let item = u.item(id);
+    assert_eq!(item.status, Status::Completed, "{}", item.error);
+    assert_eq!(
+        (item.parts_done, item.parts, item.done),
+        (4, 4, contents.len() as u64)
+    );
+    let object = u.fixture.server.object("big.zip").unwrap();
+    assert!(object.data == contents);
+    assert_eq!(object.headers["content-type"], "application/zip");
+    assert_eq!(u.fixture.server.unfinished_uploads(), 0);
+    assert_eq!(u.states(), 0, "saved progress is removed");
+}
+
+/// The rule that matters most: no "Completed" without a matching object.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_that_does_not_match_is_never_complete() {
+    for (fault, verify_etag, expected) in [
+        (Fault::WrongLength, true, Status::Failed),
+        (Fault::WrongLength, false, Status::Failed),
+        (Fault::WrongEtag, true, Status::Failed),
+        (Fault::WrongEtag, false, Status::Completed),
+        (
+            Fault::Error {
+                status: 403,
+                code: String::new(),
+            },
+            true,
+            Status::Failed,
+        ),
+        (
+            Fault::Error {
+                status: 404,
+                code: String::new(),
+            },
+            true,
+            Status::Failed,
+        ),
+    ] {
+        for contents in [pattern(100), pattern(9 * MIB)] {
+            let mut u = uploads().await;
+            u.fixture.settings.verify_etag_after_upload = verify_etag;
+            u.fixture.settings.overwrite_behavior = OverwriteBehavior::Overwrite.stored();
+            u.fixture
+                .server
+                .set_rules([Rule::new("HeadObject", fault.clone())]);
+            let id = u.add("a.bin", &contents);
+            u.run().await;
+            let item = u.item(id);
+            assert_eq!(
+                item.status,
+                expected,
+                "{fault:?} {verify_etag} {}",
+                contents.len()
+            );
+            assert_eq!(
+                item.error.contains("could not be verified"),
+                expected == Status::Failed
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_etag_from_the_upload_itself_is_noticed() {
+    let u = uploads().await;
+    u.fixture
+        .server
+        .set_rules([Rule::new("CompleteMultipartUpload", Fault::WrongEtag)]);
+    let id = u.add("a.bin", &pattern(9 * MIB));
+    u.run().await;
+    assert_eq!(u.status(id), Status::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn temporary_problems_are_repeated() {
+    for fault in [slow_down(), Fault::Drop, Fault::LoseAnswer] {
+        let u = uploads().await;
+        u.fixture.server.set_rules([
+            Rule::new("PutObject", fault.clone()).times(2),
+            Rule::new("UploadPart", fault.clone()).after(1).times(2),
+        ]);
+        let small = u.add("small.bin", &pattern(300_000));
+        let large_contents = pattern(11 * MIB);
+        let large = u.add("large.bin", &large_contents);
+        u.run().await;
+        for id in [small, large] {
+            let item = u.item(id);
+            assert_eq!(item.status, Status::Completed, "{fault:?}: {}", item.error);
+            assert_eq!(item.retries, 2, "{fault:?}");
+        }
+        assert!(u.fixture.server.object("large.bin").unwrap().data == large_contents);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permanent_problems_are_explained_and_the_queue_goes_on() {
+    let u = uploads().await;
+    let denied = Fault::Error {
+        status: 403,
+        code: "AccessDenied".to_owned(),
+    };
+    u.fixture
+        .server
+        .set_rules([Rule::new("PutObject", denied).times(1)]);
+    let first = u.add("1.txt", b"1");
+    let second = u.add("2.txt", b"2");
+    u.run().await;
+    let item = u.item(first);
+    assert_eq!((item.status, item.retries), (Status::Failed, 0));
+    assert!(item.error.starts_with("Access denied. "), "{}", item.error);
+    assert_eq!(item.error_code, "AccessDenied");
+    assert!(item.technical.contains("HTTP status: 403"));
+    assert!(!item.technical.contains(SECRET_KEY));
+    assert_eq!(u.status(second), Status::Completed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_large_file_continues_where_it_stopped() {
+    let u = uploads().await;
+    let contents = pattern(22 * MIB);
+    let denied = Fault::Error {
+        status: 403,
+        code: "AccessDenied".to_owned(),
+    };
+    u.fixture
+        .server
+        .set_rules([Rule::new("UploadPart", denied).after(2).times(1)]);
+    let id = u.add("big.bin", &contents);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Failed);
+    let sent = u.fixture.server.count("UploadPart") - 1;
+    assert_eq!(u.states(), 1);
+
+    u.fixture.server.set_rules([]);
+    u.fixture.server.clear_log();
+    assert_eq!(u.queue.retry_failed(), 1);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.count("CreateMultipartUpload"), 0);
+    assert_eq!(u.fixture.server.count("UploadPart"), 5 - sent);
+    assert!(u.fixture.server.object("big.bin").unwrap().data == contents);
+}
+
+/// The saved list is only a hint. R2 decides which parts exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_that_r2_dropped_starts_over() {
+    let u = uploads().await;
+    let contents = pattern(11 * MIB);
+    let denied = Fault::Error {
+        status: 403,
+        code: "AccessDenied".to_owned(),
+    };
+    u.fixture
+        .server
+        .set_rules([Rule::new("CompleteMultipartUpload", denied).times(1)]);
+    let id = u.add("big.bin", &contents);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Failed);
+
+    let gone = Fault::Error {
+        status: 404,
+        code: "NoSuchUpload".to_owned(),
+    };
+    u.fixture.server.set_rules([Rule::new("ListParts", gone)]);
+    u.fixture.server.clear_log();
+    u.queue.retry(&[id]);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.count("UploadPart"), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_keeps_or_removes_the_parts() {
+    for keep in [true, false] {
+        let u = uploads().await;
+        let slow = Fault::Delay {
+            milliseconds: 60_000,
+        };
+        u.fixture
+            .server
+            .set_rules([Rule::new("UploadPart", slow).after(2)]);
+        let id = u.add("big.bin", &pattern(22 * MIB));
+        let waiting = u.add("later.txt", b"x");
+        assert!(u.start());
+        u.until("two parts are done", || u.item(id).parts_done == 2)
+            .await;
+        u.queue.stop(keep);
+        u.queue.wait_until_idle().await;
+        assert_eq!(u.status(id), Status::Cancelled);
+        assert_eq!(u.status(waiting), Status::Cancelled);
+        assert_eq!(u.states(), usize::from(keep));
+        assert_eq!(u.fixture.server.unfinished_uploads(), usize::from(keep));
+
+        u.fixture.server.set_rules([]);
+        u.fixture.server.clear_log();
+        u.queue.retry(&[id]);
+        u.run().await;
+        assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+        assert_eq!(
+            u.fixture.server.count("UploadPart"),
+            if keep { 3 } else { 5 }
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_file_can_be_cancelled_or_removed_while_the_others_go_on() {
+    let u = uploads().await;
+    let slow = Fault::Delay {
+        milliseconds: 60_000,
+    };
+    u.fixture
+        .server
+        .set_rules([Rule::new("PutObject", slow).times(2)]);
+    let ids = ["1", "2", "3", "4"].map(|name| u.add(name, b"x"));
+    assert!(u.start());
+    u.until("1 starts", || u.status(ids[0]) == Status::Uploading)
+        .await;
+    u.queue.cancel(ids[0], false);
+    u.queue.cancel(ids[2], false);
+    u.until("2 starts", || u.status(ids[1]) == Status::Uploading)
+        .await;
+    u.queue.remove(ids[1], false);
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(ids[0]), Status::Cancelled);
+    assert!(u.queue.item(ids[1]).is_none());
+    assert_eq!(u.status(ids[2]), Status::Cancelled);
+    assert_eq!(u.status(ids[3]), Status::Completed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_finishes_running_parts_and_starts_no_new_ones() {
+    let mut u = uploads().await;
+    u.fixture.settings.parallel_parts = 2;
+    let slow = Fault::Delay { milliseconds: 150 };
+    u.fixture.server.set_rules([Rule::new("UploadPart", slow)]);
+    let id = u.add("big.bin", &pattern(27 * MIB));
+    assert!(u.start());
+    u.until("parts are being sent", || {
+        u.fixture.server.count("UploadPart") >= 2
+    })
+    .await;
+    u.queue.pause();
+    assert!(u.queue.is_paused());
+    u.until("the file is paused", || u.status(id) == Status::Paused)
+        .await;
+    let sent = u.fixture.server.count("UploadPart");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(u.fixture.server.count("UploadPart"), sent);
+    assert_eq!(
+        u.item(id).parts_done as usize,
+        sent,
+        "running parts were kept"
+    );
+    assert!(u.queue.is_running());
+
+    u.queue.resume();
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.count("UploadPart"), 6);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_queue_can_be_stopped() {
+    let u = uploads().await;
+    let slow = Fault::Delay { milliseconds: 100 };
+    u.fixture.server.set_rules([Rule::new("PutObject", slow)]);
+    let first = u.add("1", b"x");
+    let second = u.add("2", b"x");
+    assert!(u.start());
+    u.until("1 starts", || u.status(first) == Status::Uploading)
+        .await;
+    u.queue.pause();
+    u.until("1 finishes", || u.status(first) == Status::Completed)
+        .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(u.fixture.server.count("PutObject"), 1);
+    u.queue.stop(true);
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(second), Status::Cancelled);
+    assert!(!u.queue.is_paused());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn existing_objects_are_handled_as_chosen() {
+    use {Decision as D, OverwriteBehavior as B};
+    for (behavior, decision, asked, status, old, new_key) in [
+        (B::Overwrite, D::Skip, 0, Status::Completed, "new", "a.txt"),
+        (B::Skip, D::Overwrite, 0, Status::Skipped, "old", "a.txt"),
+        (B::Rename, D::Skip, 0, Status::Completed, "old", "a (2).txt"),
+        (B::Ask, D::Overwrite, 1, Status::Completed, "new", "a.txt"),
+        (B::Ask, D::Skip, 1, Status::Skipped, "old", "a.txt"),
+        (B::Ask, D::Rename, 1, Status::Completed, "old", "a (2).txt"),
+        (B::Ask, D::CancelAll, 1, Status::Cancelled, "old", "a.txt"),
+    ] {
+        let mut u = uploads().await;
+        u.fixture.settings.overwrite_behavior = behavior.stored();
+        u.decision = decision;
+        u.fixture.server.put("a.txt", "old");
+        u.fixture.server.put("a (1).txt", "other");
+        let id = u.add("a.txt", b"new");
+        let next = u.add("b.txt", b"b");
+        u.run().await;
+        let item = u.item(id);
+        assert_eq!(
+            (item.status, item.key.as_str()),
+            (status, new_key),
+            "{behavior:?} {decision:?}"
+        );
+        assert_eq!(u.questions.load(Ordering::Relaxed), asked);
+        assert_eq!(u.fixture.server.object("a.txt").unwrap().data, old);
+        assert_eq!(u.fixture.server.object("a (1).txt").unwrap().data, "other");
+        let goes_on = decision != D::CancelAll;
+        assert_eq!(u.status(next) == Status::Completed, goes_on);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changed_is_not_uploaded_until_retried() {
+    let u = uploads().await;
+    let id = u.add("a.txt", b"one");
+    u.fixture.file("a.txt", b"other");
+    u.run().await;
+    let item = u.item(id);
+    assert_eq!(item.status, Status::Failed);
+    assert!(item.error.contains("changed on disk"), "{}", item.error);
+    assert!(u.fixture.server.keys().is_empty());
+
+    u.queue.retry(&[id]);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed);
+    assert_eq!(u.fixture.server.object("a.txt").unwrap().data, "other");
+
+    let gone = u.add("gone.txt", b"x");
+    std::fs::remove_file(u.fixture.path("gone.txt")).unwrap();
+    u.run().await;
+    assert!(
+        u.item(gone).error.contains("not found"),
+        "{}",
+        u.item(gone).error
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_during_the_upload_fails() {
+    for size in [100, 9 * MIB] {
+        let u = uploads().await;
+        let slow = Fault::Delay { milliseconds: 300 };
+        u.fixture.server.set_rules([
+            Rule::new("PutObject", slow.clone()),
+            Rule::new("UploadPart", slow),
+        ]);
+        let id = u.add("a.bin", &pattern(size));
+        assert!(u.start());
+        u.until("it starts", || {
+            let server = &u.fixture.server;
+            server.count("PutObject") + server.count("UploadPart") > 0
+        })
+        .await;
+        let file = std::fs::File::options()
+            .append(true)
+            .open(u.fixture.path("a.bin"));
+        #[cfg(windows)]
+        assert!(file.is_err(), "Windows keeps other programs from writing");
+        #[cfg(not(windows))]
+        {
+            std::io::Write::write_all(&mut file.unwrap(), b"more").unwrap();
+            u.queue.wait_until_idle().await;
+            assert_eq!(u.status(id), Status::Failed);
+        }
+        u.queue.stop(false);
+        u.queue.wait_until_idle().await;
+        let _ = id;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_and_destinations_make_the_keys() {
+    let mut u = uploads().await;
+    u.fixture.file("photos/2026/one.jpg", b"1");
+    u.fixture.file("photos/two.jpg", b"2");
+    let paths = [
+        u.fixture.path("photos"),
+        u.fixture.path("photos/two.jpg"),
+        u.fixture.path("no"),
+    ];
+    u.fixture.settings.key_prefix = "base".to_owned();
+    let scan = Scan::of(&paths);
+    assert_eq!(scan.unreadable, [u.fixture.path("no")]);
+    let added = u.queue.add(scan, &u.fixture.settings);
+    assert_eq!(
+        added,
+        Added {
+            added: 2,
+            duplicates: 1
+        }
+    );
+    let keys = || -> Vec<String> {
+        let changes = u.queue.take_changes();
+        changes.items.into_iter().map(|item| item.key).collect()
+    };
+    assert_eq!(keys(), ["base/photos/2026/one.jpg", "base/photos/two.jpg"]);
+    let mut settings = u.fixture.settings.clone();
+    settings.preserve_folder_structure = false;
+    settings.key_prefix.clear();
+    u.queue
+        .set_destination(&settings, Some("ignored for two files"));
+    assert_eq!(keys(), ["one.jpg", "two.jpg"]);
+
+    let first = u.queue.take_changes();
+    assert!(first.items.is_empty() && first.order.is_none());
+    u.queue.remove(1, false);
+    u.queue.set_destination(&settings, Some("x/renamed.jpg"));
+    assert_eq!(keys(), ["x/renamed.jpg"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn totals_and_a_second_run_include_new_files() {
+    let u = uploads().await;
+    u.add("1", &pattern(1000));
+    u.run().await;
+    let id = u.add("2", &pattern(3000));
+    let totals = u.queue.totals();
+    assert_eq!(
+        (totals.done, totals.total, totals.completed, totals.queued),
+        (1000, 4000, 1, 1)
+    );
+    assert_eq!(totals.fraction(), 0.25);
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed);
+    assert_eq!(u.queue.totals().completed, 2);
+    u.queue.clear_completed();
+    assert_eq!(u.queue.take_changes().order, Some(vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_keys_and_buckets_are_named() {
+    let mut u = uploads().await;
+    let ask: Ask = Arc::new(|_| Box::pin(async { Decision::Skip }));
+    let id = u.add("a.txt", b"x");
+    let connection = u.fixture.connect_as(ACCESS_KEY, "wrong").unwrap();
+    u.fixture.settings.overwrite_behavior = OverwriteBehavior::Overwrite.stored();
+    u.queue.start(connection, &u.fixture.settings, ask);
+    u.queue.wait_until_idle().await;
+    assert!(
+        u.item(id).error.contains("Secret Access Key"),
+        "{}",
+        u.item(id).error
+    );
+
+    u.fixture.settings.bucket_profiles[0].bucket_name = "missing".to_owned();
+    u.queue.retry(&[id]);
+    u.run().await;
+    assert!(
+        u.item(id).error.contains("bucket does not exist"),
+        "{}",
+        u.item(id).error
+    );
+}

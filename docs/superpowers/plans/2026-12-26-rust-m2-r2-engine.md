@@ -1,0 +1,17 @@
+# Milestone 2: R2 engine
+
+**Goal:** Uploads, downloads, browsing, bulk actions, links and previews pass against a local fake R2 server.
+
+- [x] `crates/fake-r2`: checks signatures, keeps objects in memory, causes slow transfers, errors, lost connections, lost answers, wrong ETags and lengths. Also a program (`fake-r2 --samples`), and its faults can be changed while it runs.
+- [x] `crates/r2`: connection, error texts, retry, uploads with resume, queue, file list, details, plan and delete, copy and move, downloads, temporary links, previews.
+- [x] Tests against the fake server for each behaviour the design says must not change.
+
+Choices:
+
+- The check after an upload is also repeated if it fails for a temporary reason. The .NET app gave up after one try.
+- A delete removes exactly the objects that were counted for the question.
+- A folder key is used exactly as listed. The .NET app normalised it, so deleting `a//` would also have taken in the rest of `a/`.
+- Downloads write to a new `.r2partial` file and never open an existing one. A leftover from a crash is therefore not in the way.
+- In a download, a file never takes the name of a folder from the same download.
+- Images and PDFs are kept in memory for the preview, not in `PreviewCache`.
+- XML and JSON are only re-indented; values stay exactly as stored.
