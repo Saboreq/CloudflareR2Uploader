@@ -15,3 +15,6 @@ Choices:
 - In a download, a file never takes the name of a folder from the same download.
 - Images and PDFs are kept in memory for the preview, not in `PreviewCache`.
 - XML and JSON are only re-indented; values stay exactly as stored.
+- If the answer to the last step of a large upload is lost, the object counts only if its ETag follows from the uploaded parts.
+
+Review: six findings fixed, each with a test. The most serious: a partial file could take the name of another object in the same download.
