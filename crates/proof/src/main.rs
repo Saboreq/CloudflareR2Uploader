@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod file_drop;
+mod net;
 #[cfg(windows)]
 mod pdf;
 mod rows;
@@ -164,6 +165,7 @@ impl App {
 }
 
 fn main() -> Result<(), PlatformError> {
+    net::warm_up();
     let app = App::new();
 
     let tray = ProofTray::new()?;

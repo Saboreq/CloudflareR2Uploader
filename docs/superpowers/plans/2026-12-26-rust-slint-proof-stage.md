@@ -273,9 +273,9 @@ Expected: does not compile, `render_page` not found.
 - Produces: `net::warm_up()`, which starts a two-worker Tokio runtime kept for the life of the process, builds an `aws-sdk-s3` client with made-up credentials, and sends one list request to `https://127.0.0.1:1`, ignoring the failure.
 - Produces: `measure.ps1 -Executable <path> -Label <text> [-Environment <hashtable>]`, printing one JSON object: `label`, `startupMs`, `openPrivateMB`, `openWorkingSetMB`, `trayPrivateMB`, `trayWorkingSetMB`.
 
-- [ ] **Step 1: Implement `net::warm_up`** and call it at startup. Without it, the proof app would look lighter than the finished app can be. Client settings: region `auto`, path-style addressing, retries off, `request_checksum_calculation = WhenRequired`.
+- [x] **Step 1: Implement `net::warm_up`** and call it at startup. Without it, the proof app would look lighter than the finished app can be. Client settings: region `auto`, path-style addressing, retries off, `request_checksum_calculation = WhenRequired`.
 
-- [ ] **Step 2: Write `measure.ps1`**
+- [x] **Step 2: Write `measure.ps1`**
 
 It starts the executable and records the time until a visible main window exists. After two idle minutes it takes five readings, one second apart, of `PrivateMemorySize64` and `WorkingSet64`, and uses the medians. It then calls `CloseMainWindow()` (both apps close to the tray), waits two more minutes and reads again. Startup is the median of five separate launches after one warm-up launch. It stops only processes it started, by process ID, in a `finally` block.
 
@@ -295,7 +295,7 @@ Expected: three complete JSON objects.
 
 Take a screenshot of the first rows: all six names must be readable, with no empty boxes and Arabic joined and right to left. Then scroll for 10 seconds with `SLINT_DEBUG_PERFORMANCE=refresh_lazy,console`. Smooth means at least 50 frames per second on average.
 
-- [ ] **Step 6: Commit** with message `test: measure the proof app against the WPF baseline`
+- [x] **Step 6: Commit** with message `test: measure the proof app against the WPF baseline`
 
 ---
 
