@@ -8,7 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use crate::{FakeR2, store::Object};
 
 /// The contents of all large objects, so that they need memory only once.
-static LARGE: LazyLock<Bytes> = LazyLock::new(|| vec![7; 15 << 20].into());
+static LARGE: LazyLock<Bytes> = LazyLock::new(|| vec![7; 5 << 20].into());
 
 pub fn fill(server: &FakeR2) {
     fill_release(server);
@@ -62,7 +62,7 @@ pub fn fill(server: &FakeR2) {
     put(
         "builds/app-1.7.5-win-x64.zip",
         "application/zip",
-        LARGE.slice(..12 << 20),
+        LARGE.clone(),
     );
     put("empty-folder/", "application/x-directory", Bytes::new());
     for index in 0..600 {
@@ -94,7 +94,7 @@ fn fill_release(server: &FakeR2) {
         server.put_object(&format!("releases/1.7.5/{name}"), object);
     };
     let binary = "application/octet-stream";
-    let megabytes = |number: usize| LARGE.slice(..number * 1024 * 1024 + 300_000);
+    let kilobytes = |number: usize| LARGE.slice(..number * 1024);
     for name in ["linux", "macos", "symbols", "windows"] {
         put(
             &format!("{name}/setup.bin"),
@@ -107,9 +107,9 @@ fn fill_release(server: &FakeR2) {
             b"Notes\n".to_vec().into(),
         );
     }
-    put("app-1.7.5-linux-x86_64.AppImage", binary, megabytes(13));
-    put("app-1.7.5-macos-arm64.dmg", binary, megabytes(12));
-    put("app-1.7.5-win-x64.zip", "application/zip", megabytes(14));
+    put("app-1.7.5-linux-x86_64.AppImage", binary, kilobytes(4_630));
+    put("app-1.7.5-macos-arm64.dmg", binary, kilobytes(4_170));
+    put("app-1.7.5-win-x64.zip", "application/zip", kilobytes(5_090));
     put("app-1.7.5-win-x64.zip.sig", binary, vec![9; 566].into());
     put(
         "checksums.sha256",
@@ -123,7 +123,7 @@ fn fill_release(server: &FakeR2) {
         "application/json",
         br#"{"version":"1.7.5","channel":"stable","files":[{"name":"app-1.7.5-win-x64.zip","size":148,"signed":true},{"name":"app-1.7.5-macos-arm64.dmg","size":121,"signed":true}],"notes":"release-notes.md"}"#.to_vec().into(),
     );
-    put("preview-clip.mp4", "video/mp4", megabytes(4));
+    put("preview-clip.mp4", "video/mp4", kilobytes(1_840));
     put(
         "release-notes.md",
         "text/markdown",

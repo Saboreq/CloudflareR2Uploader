@@ -200,8 +200,10 @@ impl SelfTest {
             .await;
         self.check_names("the Upload page with files");
 
-        // Bucket, Settings, the tab, Files, Folder, Edit.
-        self.tab(6).await;
+        // Bucket, Settings, the pages, Files, Folder, Edit.
+        let shell = window.global::<Shell>();
+        let pages = 1 + usize::from(shell.get_has_files()) + usize::from(shell.get_has_activity());
+        self.tab(5 + pages).await;
         self.shot("upload-keyboard").await;
         self.press(Key::Return);
         self.until("Enter opens the destination", || page.get_editing())

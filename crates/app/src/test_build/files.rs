@@ -425,7 +425,7 @@ impl SelfTest {
         page.invoke_click(self.index_of("app-1.7.5-win-x64.zip"), true, false);
         let selection = self.app.selected_items();
         self.server.set_faults(Faults {
-            bytes_per_second: 5 << 20,
+            bytes_per_second: 2 << 20,
             rules: Vec::new(),
         });
         self.download(selection.clone(), folder.clone());
