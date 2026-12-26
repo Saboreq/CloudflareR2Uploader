@@ -7,7 +7,9 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard},
 };
 
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
+use chrono::{
+    DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, TimeZone, Utc,
+};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -267,29 +269,46 @@ fn start_of_days_at<Z: TimeZone>(now: &DateTime<Z>, days: u32) -> DateTime<Utc> 
 
 /// The records of one day in this time zone.
 #[derive(Debug, PartialEq)]
-pub struct Day<'a> {
+pub struct Day {
     pub date: NaiveDate,
     /// 0 is today, 1 is yesterday.
     pub days_ago: i64,
-    pub records: &'a [Record],
+    /// With their local times.
+    pub records: Vec<(NaiveDateTime, Record)>,
 }
 
 /// Splits sorted records into days, in the same order.
-pub fn by_day(records: &[Record]) -> Vec<Day<'_>> {
+pub fn by_day(records: Vec<Record>) -> Vec<Day> {
     by_day_at(records, &Local::now())
 }
 
-fn by_day_at<'a, Z: TimeZone>(records: &'a [Record], now: &DateTime<Z>) -> Vec<Day<'a>> {
+fn by_day_at<Z: TimeZone>(records: Vec<Record>, now: &DateTime<Z>) -> Vec<Day> {
+    let zone = now.timezone();
     let today = now.date_naive();
-    let date = |record: &Record| record.time.with_timezone(&now.timezone()).date_naive();
-    records
-        .chunk_by(|a, b| date(a) == date(b))
-        .map(|records| Day {
-            date: date(&records[0]),
-            days_ago: (today - date(&records[0])).num_days(),
-            records,
-        })
-        .collect()
+    let mut days: Vec<Day> = Vec::new();
+    // Windows takes long to look up the time zone. It changes at most every quarter of an hour, and most
+    // records are close together.
+    let mut known = None;
+    for record in records {
+        let quarter = record.time.timestamp().div_euclid(15 * 60);
+        let offset = match known {
+            Some((known, offset)) if known == quarter => offset,
+            _ => zone
+                .offset_from_utc_datetime(&record.time.naive_utc())
+                .fix(),
+        };
+        known = Some((quarter, offset));
+        let time = record.time.naive_utc() + offset;
+        match days.last_mut() {
+            Some(day) if day.date == time.date() => day.records.push((time, record)),
+            _ => days.push(Day {
+                date: time.date(),
+                days_ago: (today - time.date()).num_days(),
+                records: vec![(time, record)],
+            }),
+        }
+    }
+    days
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -301,20 +320,20 @@ pub struct Summary {
     pub transferred: u64,
 }
 
-pub fn summarize(records: &[Record]) -> Summary {
-    let is_transfer = |r: &&Record| matches!(r.action, Action::Upload | Action::Download);
-    let is_failed = |r: &&Record| r.outcome == Outcome::Failed;
-    let failed = records.iter().filter(is_failed).count();
-    Summary {
-        events: records.len(),
-        succeeded: records.len() - failed,
-        failed,
-        transferred: records
-            .iter()
-            .filter(is_transfer)
-            .filter_map(|r| r.size)
-            .sum(),
+pub fn summarize<'a>(records: impl IntoIterator<Item = &'a Record>) -> Summary {
+    let mut summary = Summary::default();
+    for record in records {
+        summary.events += 1;
+        if record.outcome == Outcome::Failed {
+            summary.failed += 1;
+        } else {
+            summary.succeeded += 1;
+        }
+        if matches!(record.action, Action::Upload | Action::Download) {
+            summary.transferred += record.size.unwrap_or(0);
+        }
     }
+    summary
 }
 
 pub struct History {
@@ -584,7 +603,7 @@ mod tests {
             at("2026-08-03T22:00:00Z"),
             at("2026-08-01T12:00:00Z"),
         ];
-        let days: Vec<_> = by_day_at(&records, &now)
+        let days: Vec<_> = by_day_at(records.to_vec(), &now)
             .iter()
             .map(|day| (day.date.to_string(), day.days_ago, day.records.len()))
             .collect();
@@ -596,10 +615,15 @@ mod tests {
                 ("2026-08-01".to_owned(), 4, 1),
             ]
         );
+        let times: Vec<_> = by_day_at(records.to_vec(), &now)
+            .iter()
+            .flat_map(|day| day.records.iter().map(|(time, _)| time.time().to_string()))
+            .collect();
+        assert_eq!(times, ["00:10:00", "23:50:00", "00:00:00", "14:00:00"]);
         let start = |days| time::format_utc(start_of_days_at(&now, days));
         assert_eq!(start(1), "2026-08-04T22:00:00.0000000Z");
         assert_eq!(start(7), "2026-07-29T22:00:00.0000000Z");
-        assert!(by_day_at(&[], &now).is_empty());
+        assert!(by_day_at(Vec::new(), &now).is_empty());
     }
 
     #[test]

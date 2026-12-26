@@ -135,6 +135,7 @@ fn object_text(record: &Record) -> String {
     }
 }
 
+/// Everything but the time.
 fn row(record: &Record, separator: &str) -> ActivityRow {
     let (outcome, tone) = outcome(record.outcome);
     let or_dash = |text: Option<String>| text.unwrap_or_else(|| "—".to_owned()).into();
@@ -147,7 +148,7 @@ fn row(record: &Record, separator: &str) -> ActivityRow {
         bucket: record.bucket.as_str().into(),
         size: or_dash(record.size.map(format::size)),
         duration: or_dash(record.duration_ms.map(|ms| duration(ms, separator))),
-        time: locale::time(record.time).into(),
+        time: Default::default(),
         outcome: outcome.into(),
         tone,
     }
@@ -162,8 +163,8 @@ fn day_name(day: &Day) -> String {
     format!("{relative} · {}", locale::long_date(day.date)).to_uppercase()
 }
 
-fn day_summary(records: &[Record]) -> String {
-    let summary = activity::summarize(records);
+fn day_summary(day: &Day) -> String {
+    let summary = activity::summarize(day.records.iter().map(|(_, record)| record));
     let mut text = count(summary.events, "event");
     if summary.transferred > 0 {
         text += &format!(" · {} transferred", format::size(summary.transferred));
@@ -175,16 +176,19 @@ fn day_summary(records: &[Record]) -> String {
 }
 
 /// The entries, with a row in front of each day.
-fn rows(records: &[Record], separator: &str) -> Vec<ActivityRow> {
+fn rows(records: Vec<Record>, separator: &str) -> Vec<ActivityRow> {
     let mut rows = Vec::new();
     for day in activity::by_day(records) {
         rows.push(ActivityRow {
             is_day: true,
             text: day_name(&day).into(),
-            object: day_summary(day.records).into(),
+            object: day_summary(&day).into(),
             ..Default::default()
         });
-        rows.extend(day.records.iter().map(|record| row(record, separator)));
+        rows.extend(day.records.iter().map(|(time, record)| ActivityRow {
+            time: time.format("%H:%M:%S").to_string().into(),
+            ..row(record, separator)
+        }));
     }
     rows
 }
@@ -398,8 +402,8 @@ impl App {
                         .collect();
                     let (records, errors) = filter(in_range, &query);
                     std::io::Result::Ok(Found {
-                        rows: rows(&records, &locale::decimal_separator()),
                         summary: activity::summarize(&records),
+                        rows: rows(records, &locale::decimal_separator()),
                         errors,
                         has_history,
                     })
@@ -648,7 +652,7 @@ mod tests {
             record(Action::Delete, Outcome::Failed, "b", "2020-08-04T12:00:00Z"),
             record(Action::Copy, Outcome::Success, "c", "2020-08-01T12:00:00Z"),
         ];
-        let rows = rows(&records, ".");
+        let rows = rows(records.to_vec(), ".");
         let is_day: Vec<bool> = rows.iter().map(|row| row.is_day).collect();
         assert_eq!(is_day, [true, false, false, true, false]);
         let summary = "2 events · 2.00 KB transferred · 1 error";

@@ -117,10 +117,6 @@ pub mod locale {
         Local::now().format("%Y-%m-%d").to_string()
     }
 
-    pub fn time(time: DateTime<Utc>) -> String {
-        time.with_timezone(&Local).format("%H:%M:%S").to_string()
-    }
-
     pub fn long_date(date: NaiveDate) -> String {
         date.format("%-d %B %Y").to_string()
     }

@@ -57,11 +57,6 @@ pub fn file_date() -> String {
     Local::now().format("%Y-%m-%d").to_string()
 }
 
-/// "13:15:04" in the user's time zone.
-pub fn time(time: DateTime<Utc>) -> String {
-    time.with_timezone(&Local).format("%H:%M:%S").to_string()
-}
-
 /// "4 August 2026" in the user's language.
 pub fn long_date(day: NaiveDate) -> String {
     date(day, "d MMMM yyyy")
