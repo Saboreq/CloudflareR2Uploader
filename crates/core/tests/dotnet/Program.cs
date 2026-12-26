@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using CloudflareR2Uploader.Models;
 using CloudflareR2Uploader.Services;
@@ -13,6 +14,8 @@ using CloudflareR2Uploader.Utilities;
 // verify <folder>            reads the files a Rust test wrote
 // protect <folder>           writes credentials.bin with DPAPI (Windows only)
 // verify-protected <folder>  reads credentials.bin written by Rust (Windows only)
+// signing-keys <folder>      creates throwaway certificates for the test of the signing tool
+// verify-signed <folder>     checks the manifest that the Rust signing tool wrote there
 string command = args[0];
 string folder = Path.GetFullPath(args[1]);
 Directory.CreateDirectory(folder);
@@ -52,6 +55,12 @@ switch (command)
         break;
     case "verify-protected":
         VerifyCredentials(new CredentialProtectionService(null, InFolder("credentials.bin")).LoadProfiles(null));
+        break;
+    case "signing-keys":
+        WriteSigningKeys();
+        break;
+    case "verify-signed":
+        VerifySigned();
         break;
     default:
         throw new ArgumentException(command);
@@ -197,4 +206,35 @@ void VerifyCredentials(Dictionary<string, R2Credentials> read)
     Check(read.Count == expected.Count, "credential count");
     foreach (KeyValuePair<string, R2Credentials> entry in expected)
         Check(read[entry.Key].SecretAccessKey == entry.Value.SecretAccessKey && read[entry.Key].AccessKeyId == entry.Value.AccessKeyId, "credentials");
+}
+
+void WriteSigningKeys()
+{
+    // Protects nothing: the keys exist only as long as the test.
+    const string Password = "throwaway";
+    void Save(string name, CertificateRequest request, bool withKey = true)
+    {
+        using X509Certificate2 certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using X509Certificate2 publicOnly = X509CertificateLoader.LoadCertificate(certificate.Export(X509ContentType.Cert));
+        File.WriteAllBytes(InFolder(name), (withKey ? certificate : publicOnly).Export(X509ContentType.Pkcs12, Password));
+    }
+    CertificateRequest Rsa(RSA key) => new CertificateRequest("CN=Test", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    using RSA good = RSA.Create(3072);
+    using RSA weak = RSA.Create(1024);
+    using ECDsa other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    Save("good.pfx", Rsa(good));
+    Save("weak.pfx", Rsa(weak));
+    Save("public-only.pfx", Rsa(good), withKey: false);
+    Save("elliptic.pfx", new CertificateRequest("CN=Test", other, HashAlgorithmName.SHA256));
+    File.WriteAllText(InFolder("public-key.txt"), Convert.ToBase64String(good.ExportSubjectPublicKeyInfo()));
+}
+
+void VerifySigned()
+{
+    byte[] json = File.ReadAllBytes(InFolder("manifest.json"));
+    UpdateManifest manifest = UpdateManifestJson.DeserializeManifest(json);
+    Check(UpdateManifestSignature.Verify(manifest, File.ReadAllText(InFolder("public-key.txt"))), "signature");
+    Check(manifest.Version == "9.8.7-rc.1" && manifest.Notes == "Zażółć — 安全 ✅ \"<&>\"", "manifest fields");
+    string again = System.Text.Json.JsonSerializer.Serialize(manifest, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, NewLine = "\r\n" });
+    Check(again == Encoding.UTF8.GetString(json), "the bytes of the manifest");
 }
