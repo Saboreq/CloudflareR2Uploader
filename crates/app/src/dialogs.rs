@@ -158,7 +158,7 @@ impl App {
         if state.waiting.borrow().len() == 1 {
             self.show_first_dialog();
         }
-        if self.window().is_none() {
+        if !self.is_window_visible() {
             self.show_window();
         }
         tokio::select! {

@@ -322,12 +322,26 @@ export component MainWindow inherits Window {
 }
 
 export component Tray inherits SystemTrayIcon {
+    /// What the queue does, in one line.
     in property <string> summary;
+    in property <bool> uploading;
+    in property <bool> paused;
+    in property <bool> can-upload;
+    in property <bool> window-visible;
+    in property <bool> starts-with-windows;
     callback open();
+    callback hide();
+    callback upload-all();
+    callback pause-or-resume();
+    callback open-page(Page);
+    callback open-settings();
+    callback check-for-updates();
+    callback open-logs();
+    callback change-start-with-windows();
     callback exit();
 
     icon: @image-url("app.png");
-    tooltip: "Cloudflare R2 Uploader";
+    tooltip: root.uploading ? "Cloudflare R2 Uploader\n" + root.summary : "Cloudflare R2 Uploader";
     clicked => {
         root.open();
     }
@@ -335,14 +349,82 @@ export component Tray inherits SystemTrayIcon {
     Menu {
         MenuItem {
             title: "Open Cloudflare R2 Uploader";
+            enabled: !root.window-visible;
             activated => {
                 root.open();
+            }
+        }
+
+        if root.window-visible: MenuItem {
+            title: "Hide window";
+            activated => {
+                root.hide();
             }
         }
 
         MenuItem {
             title: root.summary;
             enabled: false;
+        }
+
+        MenuItem {
+            title: "Upload all";
+            enabled: root.can-upload;
+            activated => {
+                root.upload-all();
+            }
+        }
+
+        MenuItem {
+            title: root.paused ? "Resume uploads" : "Pause uploads";
+            enabled: root.uploading;
+            activated => {
+                root.pause-or-resume();
+            }
+        }
+
+        MenuItem {
+            title: "Open Upload page";
+            activated => {
+                root.open-page(Page.upload);
+            }
+        }
+
+        MenuItem {
+            title: "Open Files page";
+            activated => {
+                root.open-page(Page.files);
+            }
+        }
+
+        MenuItem {
+            title: "Open Settings";
+            activated => {
+                root.open-settings();
+            }
+        }
+
+        MenuItem {
+            title: "Check for updates";
+            activated => {
+                root.check-for-updates();
+            }
+        }
+
+        MenuItem {
+            title: "Open logs folder";
+            activated => {
+                root.open-logs();
+            }
+        }
+
+        MenuItem {
+            title: "Start with Windows";
+            checkable: true;
+            checked: root.starts-with-windows;
+            activated => {
+                root.change-start-with-windows();
+            }
         }
 
         MenuSeparator { }

@@ -4,7 +4,10 @@ use std::{cell::Cell, rc::Rc};
 
 use slint::{
     ComponentHandle,
-    winit_030::{EventResult, WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle},
+    winit_030::{
+        EventResult, WinitWindowAccessor,
+        winit::{event::WindowEvent, raw_window_handle::HasWindowHandle},
+    },
 };
 
 use uploader_platform::drop_target::{DropEvent, register};
@@ -28,12 +31,31 @@ fn native_handle(window: &slint::winit_030::winit::window::Window) -> isize {
     }
 }
 
-pub fn accept(window: &MainWindow) {
+/// Asks Windows. Slint's own answer is only updated after its events were handled.
+pub fn is_minimized(window: &slint::Window) -> bool {
+    window
+        .with_winit_window(|window| window.is_minimized() == Some(true))
+        .unwrap_or(false)
+}
+
+pub fn accept(window: &MainWindow, app: &Rc<App>) {
     // The native window does not exist yet. Its first event is the first chance to set it up, and comes
     // before anything can be dropped.
     let is_ready = Cell::new(false);
     let weak = window.as_weak();
-    window.window().on_winit_window_event(move |window, _| {
+    let was_minimized = Cell::new(false);
+    let app = Rc::downgrade(app);
+    window.window().on_winit_window_event(move |window, event| {
+        // Windows reports minimising as a change of the size.
+        if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
+            if let Some(app) = app.upgrade() {
+                app.keep_placement(window);
+            }
+            let is_minimized = is_minimized(window);
+            if was_minimized.replace(is_minimized) != is_minimized {
+                on_ui(|app| app.window_minimized_or_restored());
+            }
+        }
         if !is_ready.get()
             && let Some(handle) = window.with_winit_window(native_handle)
         {

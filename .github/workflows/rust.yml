@@ -42,6 +42,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'The .NET build failed.' }
           & target/dotnet/Fixtures.exe protect target/exchange/from-dotnet
           if ($LASTEXITCODE) { throw 'The .NET app could not write its files.' }
+          & target/dotnet/Fixtures.exe signing-keys target/exchange/signer
+          if ($LASTEXITCODE) { throw 'The .NET app could not make test keys.' }
       - name: Test
         env:
           DOTNET_CHECK_DIR: ${{ github.workspace }}/target/exchange
@@ -52,6 +54,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'The .NET app rejects a file written by Rust.' }
           & target/dotnet/Fixtures.exe verify-protected target/exchange/from-rust
           if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
+          & target/dotnet/Fixtures.exe verify-signed target/exchange/signer
+          if ($LASTEXITCODE) { throw 'The .NET app rejects a manifest signed by Rust.' }
       - name: Release build
         run: |
           # One package at a time, because Cargo combines the features of packages that are built together.
@@ -102,6 +106,13 @@ jobs:
           Get-Content package/screenshots/self-test.txt, target/self-test-errors.txt -ErrorAction Continue
           if (-not $ended) { $app.Kill(); throw 'The self test did not end.' }
           if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
+      - name: End the session like Windows does
+        run: |
+          $env:R2_TEST_DATA = "$PWD/target/end-session"
+          $app = Start-Process package/CloudflareR2Uploader-test.exe '--end-session', '--background' -PassThru
+          if (-not $app.WaitForExit(30000)) { $app.Kill(); throw 'The app did not end.' }
+          if ($app.ExitCode) { throw "The app ended with code $($app.ExitCode)." }
+          if (Test-Path "$env:R2_TEST_DATA/credentials.bin") { throw 'The credentials were not forgotten.' }
       - name: Checksums
         if: always()
         run: |

@@ -1,0 +1,25 @@
+[package]
+name = "update-signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Signs and checks the update manifest of Cloudflare R2 Uploader."
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+uploader-core.workspace = true
+uploader-platform.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true

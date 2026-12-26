@@ -1,6 +1,7 @@
 //! The test program. None of this is part of a normal build.
 //!
 //! Usage: `CloudflareR2Uploader --demo`, or `--self-test <folder for screenshots>`.
+//! `--end-session --background` proves that the app ends when Windows or an installer says so.
 //! `R2_TEST_DATA` is the data folder and is required, so that a test can never touch the real one.
 //! `R2_TEST_INSTANCE` separates this copy from others.
 
@@ -34,6 +35,7 @@ mod activity;
 mod drops;
 mod files;
 mod settings;
+mod tray;
 mod upload;
 
 const DATA: &str = "R2_TEST_DATA";
@@ -58,7 +60,10 @@ pub fn setup() -> Result<Setup, String> {
             "This is a test program. Set {DATA} to an empty folder."
         ))?;
     let paths = AppPaths::new(PathBuf::from(data));
-    if argument("--demo").is_some() || argument("--self-test").is_some() {
+    if ["--demo", "--self-test", "--end-session"]
+        .iter()
+        .any(|name| argument(name).is_some())
+    {
         start_server(&paths)?;
     }
     let instance = std::env::var(INSTANCE).unwrap_or_else(|_| "test".to_owned());
@@ -109,6 +114,11 @@ fn start_server(paths: &AppPaths) -> Result<(), String> {
 }
 
 pub fn start(app: &Rc<App>) {
+    #[cfg(windows)]
+    if argument("--end-session").is_some() {
+        end_session(app);
+        return;
+    }
     let Some(folder) = argument("--self-test") else {
         return;
     };
@@ -124,6 +134,24 @@ pub fn start(app: &Rc<App>) {
         test.run().await;
         test.say("Everything worked.");
         test.app.exit();
+    });
+}
+
+/// The app has to end by itself, without a window and with credentials it must forget.
+#[cfg(windows)]
+fn end_session(app: &Rc<App>) {
+    let app = app.clone();
+    app.clone().spawn(async move {
+        assert!(app.window().is_none(), "start this with --background");
+        app.change_settings(|settings| settings.forget_credentials_on_exit = true);
+        assert!(app.paths.credentials_file().exists());
+        pause(3000).await;
+        uploader_platform::notifications::end_session_later();
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(10));
+            eprintln!("FAILED, the app did not end with the session");
+            std::process::exit(1);
+        });
     });
 }
 
@@ -159,8 +187,10 @@ impl SelfTest {
         let start = Instant::now();
         while !condition() {
             if start.elapsed() > Duration::from_secs(30) {
-                self.shot("failure").await;
                 self.say(&format!("FAILED, this never happened: {what}"));
+                if self.app.window().is_some() {
+                    self.shot("failure").await;
+                }
                 std::process::exit(1);
             }
             pause(20).await;
@@ -316,6 +346,10 @@ impl SelfTest {
         }
         if wants("settings") {
             self.settings_page().await;
+        }
+        if wants("tray") {
+            self.app.show_page(Page::Upload);
+            self.tray_page().await;
         }
     }
 }

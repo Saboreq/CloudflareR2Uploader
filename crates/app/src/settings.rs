@@ -501,7 +501,6 @@ impl App {
     // Updates
 
     /// Shows how far an update is. Called after every change of `update_progress`.
-    #[allow(dead_code, reason = "called by the updater of milestone 6")]
     pub fn refresh_updates(&self) {
         self.show_updates(self.update_progress());
     }
