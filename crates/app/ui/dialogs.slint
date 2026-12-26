@@ -37,10 +37,12 @@ export global Dialogs {
     callback edited(string);
 }
 
+export enum ToastKind { info, success, error }
+
 export struct Toast {
     id: int,
     text: string,
-    is-error: bool,
+    kind: ToastKind,
 }
 
 export global Toasts {
@@ -148,7 +150,7 @@ export component DialogLayer inherits Rectangle {
                 VerticalLayout {
                     padding: 18px;
                     // The input always takes part in the layout, even if it is empty.
-                    padding-bottom: root.data.has-input ? 18px : 6px;
+                    padding-bottom: root.data.has-input ? 18px : 12px;
                     spacing: 12px;
 
                     if root.data.message != "": Text {
@@ -308,11 +310,12 @@ export component ToastLayer inherits VerticalLayout {
     spacing: 8px;
 
     for toast in Toasts.items: Rectangle {
-        height: 40px;
+        vertical-stretch: 0;
         background: Theme.elevated;
         border-radius: 6px;
         border-width: 1px;
-        border-color: (toast.is-error ? Theme.danger : Theme.success).with-alpha(0.5);
+        border-color: (toast.kind == ToastKind.error ? Theme.danger
+            : toast.kind == ToastKind.success ? Theme.success : Theme.text-3).with-alpha(0.5);
         drop-shadow-blur: 16px;
         drop-shadow-offset-y: 4px;
         drop-shadow-color: Theme.shadow;
@@ -330,15 +333,26 @@ export component ToastLayer inherits VerticalLayout {
                 alignment: center;
 
                 Icon {
-                    source: toast.is-error ? Icons.alert : Icons.check;
-                    color: toast.is-error ? Theme.danger : Theme.success;
+                    source: toast.kind == ToastKind.error ? Icons.alert
+                        : toast.kind == ToastKind.success ? Icons.check : Icons.info;
+                    color: toast.kind == ToastKind.error ? Theme.danger
+                        : toast.kind == ToastKind.success ? Theme.success : Theme.text-2;
                 }
             }
 
-            Label {
-                text: toast.text;
+            VerticalLayout {
+                alignment: center;
+                padding-top: 11px;
+                padding-bottom: 11px;
                 horizontal-stretch: 1;
-                accessible-role: none;
+
+                Text {
+                    text: toast.text;
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    accessible-role: none;
+                }
             }
 
             VerticalLayout {

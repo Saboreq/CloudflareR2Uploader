@@ -30,7 +30,9 @@ export component Clickable {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled && root.layer == Layers.top {
+            root.clicked();
+        }
     }
 
     touch := TouchArea {
@@ -208,33 +210,46 @@ export component Hint inherits Text {
     wrap: word-wrap;
 }
 
+export global Names {
+    // Joins both parts of a name and leaves out some of its middle, so that about `fraction` of it remains.
+    pure callback shorten(string, string, float) -> string;
+}
+
 // A name that is shortened before its extension, so that the end stays visible.
-export component FileName inherits HorizontalLayout {
+export component FileName {
     in property <string> stem;
     in property <string> tail;
     in property <color> color: Theme.text;
     in property <int> weight: 500;
     in property <length> size: 13px;
 
-    stem-text := Text {
-        text: root.stem;
+    min-width: min(60px, whole.preferred-width);
+    preferred-width: whole.preferred-width;
+    max-width: whole.preferred-width + 1px;
+    min-height: whole.preferred-height;
+
+    // Only measured.
+    whole := Text {
+        visible: false;
+        text: root.stem + root.tail;
+        font-size: root.size;
+        font-weight: root.weight;
+        accessible-role: none;
+    }
+
+    Text {
+        // Keeps this text out of the size of the component, which it depends on.
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        text: root.width >= whole.preferred-width ? whole.text
+            : Names.shorten(root.stem, root.tail, root.width / whole.preferred-width);
         color: root.color;
         font-size: root.size;
         font-weight: root.weight;
         overflow: elide;
         vertical-alignment: center;
-        horizontal-stretch: 1;
-        min-width: min(24px, self.preferred-width);
-        max-width: self.preferred-width + 0.5px;
-    }
-
-    if root.tail != "": Text {
-        text: root.tail;
-        color: root.color;
-        font-size: root.size;
-        font-weight: root.weight;
-        vertical-alignment: center;
-        horizontal-stretch: 0;
     }
 }
 
@@ -247,7 +262,8 @@ export component Figure inherits HorizontalLayout {
     horizontal-stretch: 0;
     padding-left: root.text == "" ? 0px : root.gap;
 
-    Text {
+    // Even an empty text is a few pixels wide.
+    if root.text != "": Text {
         text: root.text;
         color: root.color;
         font-size: 12px;
@@ -518,7 +534,9 @@ export component ComboBox {
     accessible-value: root.model[root.current];
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        popup.show();
+        if root.enabled && root.layer == Layers.top {
+            popup.show();
+        }
     }
 
     property <bool> open;
@@ -657,7 +675,9 @@ export component Toggle {
     accessible-checked: root.checked;
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.toggled(!root.checked);
+        if root.enabled && root.layer == Layers.top {
+            root.toggled(!root.checked);
+        }
     }
 
     HorizontalLayout {
@@ -755,7 +775,9 @@ export component CheckBox {
     accessible-checkable: true;
     accessible-checked: root.checked;
     accessible-action-default => {
-        root.toggled(!root.checked);
+        if root.layer == Layers.top {
+            root.toggled(!root.checked);
+        }
     }
 
     HorizontalLayout {

@@ -19,6 +19,17 @@ pub fn prefer_installed(collection: &mut Collection) {
     }
 }
 
+/// A font for technical text. The software renderer cannot draw with a font that is not installed, so this
+/// is the app's own font if there is no other.
+pub fn mono() -> &'static str {
+    let mut fonts = slint::fontique_012::shared_collection();
+    if fonts.family_id("Consolas").is_some() {
+        "Consolas"
+    } else {
+        "Inter"
+    }
+}
+
 /// Puts the named fonts before the fallbacks `script` already has.
 fn prefer(collection: &mut Collection, script: Script, names: &[&str]) {
     let key = FallbackKey::new(script, None);
