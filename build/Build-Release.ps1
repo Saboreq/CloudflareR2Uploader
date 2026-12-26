@@ -1,9 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipTests,
-    [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release',
-    [string]$Version = '1.0.0-dev',
+    # The version comes from Cargo.toml. A given one has to be the same.
+    [string]$Version,
     [string]$OutputDirectory = 'dist',
     [string]$UpdateBaseUrl = $env:CLOUDFLARE_R2_UPDATER_BASE_URL,
     [string]$UpdateManifestPublicKey = $env:CLOUDFLARE_R2_UPDATER_MANIFEST_PUBLIC_KEY,
@@ -16,23 +15,21 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'InnoSetupRegistration.ps1')
+. (Join-Path $PSScriptRoot 'CargoBuild.ps1')
+. (Join-Path $PSScriptRoot 'PeImports.ps1')
 
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$solutionPath = Join-Path $repositoryRoot 'CloudflareR2Uploader.sln'
-$applicationProject = Join-Path $repositoryRoot 'src\CloudflareR2Uploader.Wpf\CloudflareR2Uploader.Wpf.csproj'
-$testResults = Join-Path $repositoryRoot 'TestResults'
+$cargoManifest = Join-Path $repositoryRoot 'Cargo.toml'
+$cargoVersion = if ((Get-Content -Raw -LiteralPath $cargoManifest) -match '(?ms)^\[workspace\.package\]\s*?^version = "(?<version>[^"]+)"') { $Matches.version }
+if (-not $cargoVersion) { throw 'Cargo.toml has no [workspace.package] version.' }
+if (-not $PSBoundParameters.ContainsKey('Version')) { $Version = $cargoVersion }
+
 $resolvedOutput = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) { [System.IO.Path]::GetFullPath($OutputDirectory) } else { [System.IO.Path]::GetFullPath((Join-Path $repositoryRoot $OutputDirectory)) }
 $stagingRoot = Join-Path $repositoryRoot 'artifacts\release'
 $packageName = "CloudflareR2Uploader-v$Version"
 $stagingDirectory = Join-Path $stagingRoot ($packageName + '-payload')
 $installerPath = Join-Path $resolvedOutput ($packageName + '-Setup.exe')
 $installerScript = Join-Path $repositoryRoot 'installer\CloudflareR2Uploader.iss'
-$iconGenerator = Join-Path $PSScriptRoot 'Generate-BrandIcon.ps1'
-
-# Documentation assets shipped beside the README inside the install directory. These live
-# under docs/ rather than under artifacts/, because artifacts/ is disposable build output
-# that a clean build is expected to delete wholesale.
-$readmeImageRelative = 'docs\images\cloudflare-r2-uploader.png'
 
 $publishableSemanticVersionPattern = '^(?<major>0|[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-(?:(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?![\s\S])'
 if ($Version.Length -gt 128 -or $Version -notmatch $publishableSemanticVersionPattern) {
@@ -72,16 +69,14 @@ $InnoSetupCompiler = Resolve-InnoSetupCompilerRegistration `
     -RequestedCompiler $InnoSetupCompiler `
     -RequiredVersion $requiredInnoSetupVersion
 
-$dotnet = @(Get-Command dotnet -CommandType Application -ErrorAction Stop)[0]
+# The program shows the version from Cargo.toml and compares it with the update manifest.
+if ($Version -cne $cargoVersion) { throw "Version '$Version' differs from version '$cargoVersion' in Cargo.toml." }
+
+$cargo = @(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]
 
 if ($hasUpdateUrl) {
-    $signerProject = Join-Path $repositoryRoot 'tools\CloudflareR2Uploader.UpdateSigner\CloudflareR2Uploader.UpdateSigner.csproj'
-    $signerAssembly = Join-Path $repositoryRoot 'tools\CloudflareR2Uploader.UpdateSigner\bin\Release\net10.0\CloudflareR2Uploader.UpdateSigner.dll'
-    & $dotnet.Source build $signerProject -c Release --nologo -v:minimal
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $signerAssembly -PathType Leaf)) {
-        throw 'The update public-key validator could not be built.'
-    }
-    $keyValidationOutput = & $dotnet.Source $signerAssembly 'validate-public-key' '--public-key' $UpdateManifestPublicKey 2>&1
+    $signer = Build-UpdateSigner -RepositoryRoot $repositoryRoot -Cargo $cargo.Source
+    $null = & $signer 'validate-public-key' '--public-key' $UpdateManifestPublicKey 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw 'UpdateManifestPublicKey must be a canonical RSA SubjectPublicKeyInfo of at least 2048 bits.'
     }
@@ -90,12 +85,14 @@ if ($hasUpdateUrl) {
 # Every repository file the package needs is checked before anything is built, so a missing
 # input fails in a second with an actionable message instead of surfacing as a raw
 # Copy-Item error several minutes into the run.
+$interLicense = 'src\CloudflareR2Uploader.Wpf\Resources\Fonts\Inter-LICENSE.txt'
 $requiredInputs = @(
+    'Cargo.lock',
     'LICENSE',
-    'README.md',
     'THIRD-PARTY-NOTICES.md',
     'installer\CloudflareR2Uploader.iss',
-    $readmeImageRelative
+    'installer\app.ico',
+    $interLicense
 )
 $missingInputs = @($requiredInputs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $repositoryRoot $_) -PathType Leaf) })
 if ($missingInputs.Count -gt 0) {
@@ -105,32 +102,38 @@ if ($missingInputs.Count -gt 0) {
 }
 
 try {
-    & $iconGenerator
-    if (-not $?) { throw 'The icon generator failed.' }
-    & $dotnet.Source restore $solutionPath --nologo
-    if ($LASTEXITCODE -ne 0) { throw "dotnet restore failed with exit code $LASTEXITCODE." }
-    & $dotnet.Source build $solutionPath -c $Configuration --no-restore --nologo -v:minimal "/p:Version=$Version" "/p:AssemblyVersion=$numericVersion" "/p:FileVersion=$numericVersion" "/p:InformationalVersion=$Version"
-    if ($LASTEXITCODE -ne 0) { throw "The $Configuration build failed with exit code $LASTEXITCODE." }
+    Push-Location -LiteralPath $repositoryRoot
+    try {
+        & (Join-Path $PSScriptRoot 'Write-ThirdPartyNotices.ps1') -Check
+        if (-not $SkipTests) {
+            & $cargo.Source test --workspace --locked
+            if ($LASTEXITCODE -ne 0) { throw "The tests failed with exit code $LASTEXITCODE." }
+        }
+        $sysroot = & rustc --print sysroot
+        if ($LASTEXITCODE -ne 0) { throw 'rustc could not name its folder.' }
+    }
+    finally {
+        Pop-Location
+    }
 
-    if (-not $SkipTests) {
-        if (Test-Path -LiteralPath $testResults) { Remove-Item -LiteralPath $testResults -Recurse -Force }
-        New-Item -ItemType Directory -Path $testResults | Out-Null
-        & $dotnet.Source test $solutionPath -c $Configuration --no-build --nologo -v:minimal --logger trx --results-directory $testResults
-        if ($LASTEXITCODE -ne 0) { throw "The automated tests failed with exit code $LASTEXITCODE." }
+    $program = Build-CargoProgram -RepositoryRoot $repositoryRoot -Cargo $cargo.Source `
+        -Arguments @('-p', 'uploader-app', '--bin', 'CloudflareR2Uploader')
+    Assert-StaticCRuntime -Path $program
+    # Only the separate test program knows this name. It must never reach a user.
+    if ([System.IO.File]::ReadAllText($program, [System.Text.Encoding]::Latin1).Contains('R2_TEST_DATA', [StringComparison]::Ordinal)) {
+        throw 'This is the test program, not the normal one.'
     }
 
     if (Test-Path -LiteralPath $stagingDirectory) { Remove-Item -LiteralPath $stagingDirectory -Recurse -Force }
-    & $dotnet.Source publish $applicationProject -c $Configuration -r win-x64 --self-contained false --no-restore --nologo -v:minimal -o $stagingDirectory "/p:Version=$Version" "/p:AssemblyVersion=$numericVersion" "/p:FileVersion=$numericVersion" "/p:InformationalVersion=$Version" /p:PublishSingleFile=false
-    if ($LASTEXITCODE -ne 0) { throw "The WPF publish failed with exit code $LASTEXITCODE." }
-    Get-ChildItem -LiteralPath $stagingDirectory -Recurse -Filter '*.pdb' | Remove-Item -Force
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'README.md') -Destination $stagingDirectory
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'THIRD-PARTY-NOTICES.md') -Destination $stagingDirectory
+    $licenses = Join-Path $stagingDirectory 'licenses'
+    New-Item -ItemType Directory -Path $licenses -Force | Out-Null
+    Copy-Item -LiteralPath $program -Destination (Join-Path $stagingDirectory 'CloudflareR2Uploader.exe')
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'LICENSE') -Destination $stagingDirectory
-    # The image keeps its repository-relative path inside the payload so the README's own
-    # link still resolves when it is read from the install directory.
-    $packageImage = Join-Path $stagingDirectory $readmeImageRelative
-    New-Item -ItemType Directory -Path (Split-Path -Parent $packageImage) -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $repositoryRoot $readmeImageRelative) -Destination $packageImage
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'THIRD-PARTY-NOTICES.md') -Destination $stagingDirectory
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot $interLicense) -Destination $licenses
+    Copy-Item -LiteralPath (Join-Path $sysroot 'share/doc/rust/COPYRIGHT-library.html') -Destination (Join-Path $licenses 'Rust-standard-library.html')
+    & (Join-Path $PSScriptRoot 'Write-ThirdPartyNotices.ps1') -LicenseTexts (Join-Path $licenses 'Rust-packages.txt')
+
     if ($hasUpdateUrl) {
         $manifestUrl = $UpdateBaseUrl + '/' + $UpdatePrefix + '/manifest.json'
         $source = [ordered]@{
@@ -143,29 +146,33 @@ try {
         Write-Warning 'No update URL/public-key pair was supplied. This build will not perform automatic checks.'
     }
 
+    # Exactly these files are installed. Anything else is a mistake.
     $expected = @(
         'CloudflareR2Uploader.exe',
-        'CloudflareR2Uploader.dll',
-        'CloudflareR2Uploader.deps.json',
-        'CloudflareR2Uploader.runtimeconfig.json',
         'LICENSE',
-        'README.md',
         'THIRD-PARTY-NOTICES.md',
-        $readmeImageRelative,
-        'runtimes\win-x86\native\WebView2Loader.dll',
-        'runtimes\win-x64\native\WebView2Loader.dll',
-        'runtimes\win-arm64\native\WebView2Loader.dll'
+        'licenses\Inter-LICENSE.txt',
+        'licenses\Rust-packages.txt',
+        'licenses\Rust-standard-library.html'
     )
-    foreach ($relative in $expected) {
-        if (-not (Test-Path -LiteralPath (Join-Path $stagingDirectory $relative) -PathType Leaf)) { throw "Required installer payload file is missing: $relative" }
-    }
-    if (Get-ChildItem -LiteralPath $stagingDirectory -Recurse -Filter '*.pdb') { throw 'The end-user installer payload contains PDB files.' }
+    if ($hasUpdateUrl) { $expected += 'update-source.json' }
+    $actual = @(Get-ChildItem -LiteralPath $stagingDirectory -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($stagingDirectory, $_.FullName) })
+    $difference = @(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object) -CaseSensitive)
+    if ($difference.Count -gt 0) { throw "The installer payload is wrong: $(($difference | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject }) -join ', ')" }
 
     Add-Type -AssemblyName System.Drawing
     $applicationExecutable = Join-Path $stagingDirectory 'CloudflareR2Uploader.exe'
     $applicationIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($applicationExecutable)
     if ($null -eq $applicationIcon) { throw 'Windows could not extract the embedded application icon.' }
     $applicationIcon.Dispose()
+    $applicationInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($applicationExecutable)
+    if ($applicationInfo.ProductName -cne 'Cloudflare R2 Uploader' -or
+        $applicationInfo.ProductVersion -cne $Version -or
+        $applicationInfo.FileMajorPart -ne $versionMajor -or
+        $applicationInfo.FileMinorPart -ne $versionMinor -or
+        $applicationInfo.FileBuildPart -ne $versionPatch) {
+        throw "The program states the wrong product or version: $($applicationInfo.ProductName) $($applicationInfo.ProductVersion)."
+    }
 
     if (-not (Test-Path -LiteralPath $resolvedOutput)) { New-Item -ItemType Directory -Path $resolvedOutput | Out-Null }
     Get-ChildItem -LiteralPath $resolvedOutput -File | Where-Object {
