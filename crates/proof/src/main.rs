@@ -2,6 +2,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod drop_target;
 mod file_drop;
 mod net;
 #[cfg(windows)]

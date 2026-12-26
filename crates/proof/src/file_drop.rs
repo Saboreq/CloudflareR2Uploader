@@ -1,14 +1,12 @@
 //! Explorer file drops, grouped into batches.
 //!
-//! Slint's own `DropArea` never receives Explorer files on Windows, so this listens to the winit
-//! events underneath. winit reports each file on its own and without a position.
+//! Slint's own `DropArea` never receives Explorer files on Windows. winit's file events do arrive,
+//! but winit 0.30 accepts "move" as well as "copy", so Windows uses its own target (see
+//! `drop_target`). Other systems, where only the tests run, use the winit events.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::path::PathBuf;
 
-use slint::{
-    Timer,
-    winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent},
-};
+use slint::winit_030::winit::event::WindowEvent;
 
 #[derive(Debug, PartialEq)]
 pub enum DropSignal {
@@ -49,13 +47,36 @@ impl DropCollector {
     }
 }
 
+const EFFECT_NONE: u32 = 0;
+const EFFECT_COPY: u32 = 1;
+
+/// Chooses the OLE drop effect to report. The answer is never "move", because the drag source may
+/// then delete the user's originals.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn drop_effect(has_files: bool, allowed: u32) -> u32 {
+    if has_files && allowed & EFFECT_COPY != 0 {
+        EFFECT_COPY
+    } else {
+        EFFECT_NONE
+    }
+}
+
 /// Reports drags and drops on `window`. The listener belongs to that window only, so call this for
 /// every window that is created.
+#[cfg(windows)]
+pub use crate::drop_target::install;
+
+/// Reports drags and drops on `window`. The listener belongs to that window only, so call this for
+/// every window that is created.
+#[cfg(not(windows))]
 pub fn install(
     window: &slint::Window,
     on_signal: impl Fn(DropSignal) + 'static,
     on_batch: impl Fn(Vec<PathBuf>) + 'static,
 ) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
     let collector = Rc::new(RefCell::new(DropCollector::default()));
     let on_batch = Rc::new(on_batch);
 
@@ -73,7 +94,7 @@ pub fn install(
             // winit sends all files of one drop before the event loop runs its timers again.
             let collector = collector.clone();
             let on_batch = on_batch.clone();
-            Timer::single_shot(Duration::ZERO, move || {
+            slint::Timer::single_shot(Duration::ZERO, move || {
                 let batch = collector.borrow_mut().take_batch();
                 on_batch(batch);
             });
@@ -85,6 +106,15 @@ pub fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_files_that_may_be_copied_are_accepted() {
+        const MOVE: u32 = 2;
+        const LINK: u32 = 4;
+        assert_eq!(drop_effect(true, EFFECT_COPY | MOVE | LINK), EFFECT_COPY);
+        assert_eq!(drop_effect(true, MOVE), EFFECT_NONE);
+        assert_eq!(drop_effect(false, EFFECT_COPY | MOVE | LINK), EFFECT_NONE);
+    }
 
     #[test]
     fn one_drop_of_many_files_is_one_ordered_batch() {
