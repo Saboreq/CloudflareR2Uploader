@@ -223,7 +223,7 @@ pub fn render_page(path: &Path, page: u32, target_width: u32) -> Result<Rendered
 pub enum PdfError { Unreadable(String), NoSuchPage { page: u32, page_count: u32 } }
 ```
 
-- [ ] **Step 1: Write the failing tests** in `pdf.rs`, with a test helper `minimal_pdf(pages: usize) -> Vec<u8>` that writes a valid blank PDF with correct cross-reference offsets. Test files go in `std::env::temp_dir()` under a unique name.
+- [x] **Step 1: Write the failing tests** in `pdf.rs`, with a test helper `minimal_pdf(pages: usize) -> Vec<u8>` that writes a valid blank PDF with correct cross-reference offsets. Test files go in `std::env::temp_dir()` under a unique name.
 
 ```rust
 #[test]
@@ -250,18 +250,18 @@ fn damaged_and_empty_files_are_errors() {
 }
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `cargo test -p r2-proof pdf`
 Expected: does not compile, `render_page` not found.
 
-- [ ] **Step 3: Implement `render_page`** with `Windows.Data.Pdf` (`PdfDocument`, `PdfPage::RenderWithOptionsToStreamAsync`, `DestinationWidth = target_width`), then decode the PNG stream with the `image` crate, PNG feature only. Read the file into memory first so it is not left locked.
+- [x] **Step 3: Implement `render_page`** with `Windows.Data.Pdf` (`PdfDocument`, `PdfPage::RenderWithOptionsToStreamAsync`, `DestinationWidth = target_width`), then decode the PNG stream with the `image` crate, PNG feature only. Read the file into memory first so it is not left locked.
 
 - [ ] **Step 4: Run the tests.** Expected: 3 passed.
 
 - [ ] **Step 5: Connect it.** Dropping a single `.pdf` renders page 1 at 360 px on a worker thread and shows it in the preview panel through `slint::invoke_from_event_loop`. An error goes to `status`. Check with one real PDF and one text file renamed to `.pdf`.
 
-- [ ] **Step 6: Commit** with message `feat: preview PDF pages without WebView2`
+- [x] **Step 6: Commit** with message `feat: preview PDF pages without WebView2`
 
 ---
 

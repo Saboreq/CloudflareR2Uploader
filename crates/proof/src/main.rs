@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod file_drop;
+#[cfg(windows)]
+mod pdf;
 mod rows;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
@@ -22,6 +24,9 @@ const ROW_COUNT: usize = 1000;
 struct App {
     window: RefCell<Option<MainWindow>>,
     rows: Rc<VecModel<RowData>>,
+    /// Number of the newest PDF preview, so that a slower, older one cannot replace it.
+    #[cfg(windows)]
+    latest_preview: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl App {
@@ -29,6 +34,8 @@ impl App {
         Rc::new(Self {
             window: RefCell::new(None),
             rows: Rc::new(VecModel::from(rows::sample_rows(ROW_COUNT))),
+            #[cfg(windows)]
+            latest_preview: Default::default(),
         })
     }
 
@@ -95,6 +102,54 @@ impl App {
         if let Some(window) = window.upgrade() {
             window.set_status(format!("Dropped {} items", batch.len()).into());
         }
+        #[cfg(windows)]
+        if let [path] = batch.as_slice()
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        {
+            self.preview_pdf(path.clone(), window.clone());
+        }
+    }
+
+    /// Shows the first page of a PDF once a worker thread has rendered it.
+    #[cfg(windows)]
+    fn preview_pdf(&self, path: PathBuf, window: slint::Weak<MainWindow>) {
+        use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+        use std::sync::atomic::Ordering;
+
+        let latest = self.latest_preview.clone();
+        let request = latest.fetch_add(1, Ordering::Relaxed) + 1;
+        std::thread::spawn(move || {
+            let result = pdf::render_page(&path, 0, 360);
+            let _ = slint::invoke_from_event_loop(move || {
+                // The window may have been closed, or another PDF dropped, in the meantime.
+                let Some(window) = window.upgrade() else {
+                    return;
+                };
+                if latest.load(Ordering::Relaxed) != request {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        let pixels = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                            &page.rgba,
+                            page.width,
+                            page.height,
+                        );
+                        window.set_preview(Image::from_rgba8(pixels));
+                        window.set_status(
+                            format!("Dropped 1 items, showing page 1 of {}", page.page_count)
+                                .into(),
+                        );
+                    }
+                    Err(error) => {
+                        window.set_preview(Image::default());
+                        window.set_status(error.to_string().into());
+                    }
+                }
+            });
+        });
     }
 
     /// Destroys the window with its preview image. Only the rows are kept.

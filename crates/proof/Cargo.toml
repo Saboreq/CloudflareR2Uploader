@@ -10,5 +10,10 @@ description = "Disposable proof app for the Rust and Slint rewrite of Cloudflare
 # `unstable-winit-030` may change in any minor release, so Slint stays on 1.19.
 slint = { version = "~1.19", features = ["unstable-winit-030"] }
 
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The version Slint itself uses, so only one copy is linked.
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Storage_Streams"] }
+
 [build-dependencies]
 slint-build = "~1.19"
