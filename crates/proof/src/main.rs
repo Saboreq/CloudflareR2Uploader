@@ -5,6 +5,7 @@
 #[cfg(windows)]
 mod drop_target;
 mod file_drop;
+mod fonts;
 mod net;
 #[cfg(windows)]
 mod pdf;
@@ -181,6 +182,7 @@ fn main() -> Result<(), PlatformError> {
     });
     tray.show()?;
 
+    fonts::prefer_installed(&mut slint::fontique_012::shared_collection());
     app.show_window();
     slint::run_event_loop_until_quit()
 }

@@ -8,8 +8,8 @@ description = "Disposable proof app for the Rust and Slint rewrite of Cloudflare
 
 [dependencies]
 aws-sdk-s3 = "1"
-# `unstable-winit-030` may change in any minor release, so Slint stays on 1.19.
-slint = { version = "~1.19", features = ["unstable-winit-030"] }
+# The `unstable-*` features may change in any minor release, so Slint stays on 1.19.
+slint = { version = "~1.19", features = ["unstable-fontique-012", "unstable-winit-030"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(windows)'.dependencies]
