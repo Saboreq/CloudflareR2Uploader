@@ -88,6 +88,13 @@ impl SelfTest {
         let panel = window.global::<Inspector>();
         self.until("the bucket is listed", || self.has_key("releases/"))
             .await;
+        // What the test of the Upload page left would count as memory of the app.
+        for key in self.server.keys() {
+            if key.starts_with("assets/") {
+                self.server.put(&key, "");
+            }
+        }
+        self.check_memory("with a list").await;
         self.shot("files-nothing-selected").await;
         self.open(FOLDER).await;
         page.invoke_toggle_inspector();
@@ -179,6 +186,7 @@ impl SelfTest {
         self.until("a folder is shown", || panel.get_is_folder())
             .await;
         self.shot("inspector-folder").await;
+        self.check_memory("with previews").await;
         self.pdf(panel).await;
     }
 
