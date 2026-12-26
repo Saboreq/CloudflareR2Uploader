@@ -1,0 +1,14 @@
+[package]
+name = "r2-proof"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Disposable proof app for the Rust and Slint rewrite of Cloudflare R2 Uploader."
+
+[dependencies]
+# `unstable-winit-030` may change in any minor release, so Slint stays on 1.19.
+slint = { version = "~1.19", features = ["unstable-winit-030"] }
+
+[build-dependencies]
+slint-build = "~1.19"

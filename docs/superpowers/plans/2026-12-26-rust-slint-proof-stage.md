@@ -71,15 +71,15 @@ The owner wants the code written in a cloud session and tested on their Windows 
 - Produces: Slint components `MainWindow inherits Window` with `in property <[RowData]> rows`, `in property <bool> drag-over`, `in property <string> status`, `in property <image> preview`; and `ProofTray inherits SystemTrayIcon` with `callback open()` and `callback exit()`.
 - Produces: `struct App` in `main.rs` owning `Option<MainWindow>` and the row model, with `fn show_window(self: &Rc<Self>)` and `fn close_to_tray(&self)`.
 
-- [ ] **Step 1: Create the branch**
+- [x] **Step 1: Create the branch**
 
 Run: `git switch -c rust-slint`
 
-- [ ] **Step 2: Create the workspace and crate**
+- [x] **Step 2: Create the workspace and crate**
 
 Release profile: `opt-level = 3`, `lto = true`, `codegen-units = 1`, `strip = true`. `.cargo/config.toml` sets `rustflags = ["-C", "target-feature=+crt-static"]` for `x86_64-pc-windows-msvc`. `main.rs` uses `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`. The binary is named `r2-proof`, so it cannot be confused with the installed app.
 
-- [ ] **Step 3: Write the failing test** in `rows.rs`
+- [x] **Step 3: Write the failing test** in `rows.rs`
 
 ```rust
 #[test]
@@ -93,18 +93,18 @@ fn sample_rows_cover_every_script() {
 }
 ```
 
-- [ ] **Step 4: Run it and see it fail**
+- [x] **Step 4: Run it and see it fail**
 
 Run: `cargo test -p r2-proof rows`
 Expected: does not compile, `sample_rows` not found.
 
-- [ ] **Step 5: Implement `sample_rows`** and run the test again. Expected: PASS. The six names come first, so they are visible without scrolling; the rest are generated.
+- [x] **Step 5: Implement `sample_rows`** and run the test again. Expected: PASS. The six names come first, so they are visible without scrolling; the rest are generated.
 
-- [ ] **Step 6: Build the UI in `main.slint`**
+- [x] **Step 6: Build the UI in `main.slint`**
 
 Window 1280 x 840, minimum 1040 x 660, title `R2 proof`. Import and embed the four Inter files from `src/CloudflareR2Uploader.Wpf/Resources/Fonts/`. Colours: background `#08090E`, surface `#101119`, border `#292B38`, text `#F4F5F8`, secondary `#A8ACBA`, accent `#7C4DEB`, accent wash `#1C1733`. Rows are 30 px high in a `ListView`. When `drag-over` is true, the window shows a 2 px accent border and accent-wash background. `status` appears in a bottom bar and `preview` in a right-hand panel 380 px wide, hidden while the image is empty. The tray icon uses `app.ico` converted to an embedded PNG under `crates/proof/ui/`; its menu has **Open** and **Exit**, and a left click opens.
 
-- [ ] **Step 7: Implement the window lifetime in `main.rs`**
+- [x] **Step 7: Implement the window lifetime in `main.rs`**
 
 Closing the window calls `close_to_tray`, which hides it and drops the `MainWindow` instance and its preview image. `show_window` creates a new instance from the kept row model. Use `slint::run_event_loop_until_quit()`; **Exit** calls `slint::quit_event_loop()`.
 
@@ -113,7 +113,7 @@ Closing the window calls `close_to_tray`, which hides it and drops the `MainWind
 Run: `cargo run -p r2-proof --release`
 Expected: the list shows; closing leaves the tray icon; left-clicking it reopens the window; **Exit** ends the process.
 
-- [ ] **Step 9: Commit** with message `feat: add Rust and Slint proof window with tray`
+- [x] **Step 9: Commit** with message `feat: add Rust and Slint proof window with tray`
 
 ---
 

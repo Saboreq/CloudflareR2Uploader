@@ -7,6 +7,7 @@ TestResults/
 # deleting the whole folder for a clean build can never destroy a source file.
 artifacts/
 dist/
+/target/
 *.zip
 *.zip.sha256
 *.user
