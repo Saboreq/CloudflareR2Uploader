@@ -44,6 +44,7 @@ pub struct Answer {
 /// Asks the user about a file that exists already.
 pub type Ask = Arc<dyn Fn(PathBuf) -> Pin<Box<dyn Future<Output = Answer> + Send>> + Send + Sync>;
 pub type Report = Arc<dyn Fn(Progress) + Send + Sync>;
+type IsPlanned = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Downloaded {
@@ -62,8 +63,9 @@ struct Partial {
 }
 
 impl Partial {
-    /// Creates a new file next to `target`, and never opens one that exists.
-    fn create(target: &Path) -> io::Result<Self> {
+    /// Creates a new file next to `target`. It never opens one that exists, and never takes a name that
+    /// another object of the same download will get.
+    fn create(target: &Path, is_planned: &IsPlanned) -> io::Result<Self> {
         for index in 0..1000 {
             let mut name = target.as_os_str().to_owned();
             if index > 0 {
@@ -71,6 +73,9 @@ impl Partial {
             }
             name.push(SUFFIX);
             let path = PathBuf::from(name);
+            if is_planned(&path) {
+                continue;
+            }
             match File::create_new(&path) {
                 Ok(file) => {
                     return Ok(Self {
@@ -145,8 +150,9 @@ struct Job {
     done: AtomicUsize,
     bytes: AtomicU64,
     total_bytes: u64,
-    /// The names of all planned files, so that a renamed one does not take the place of another.
-    names: Mutex<HashSet<String>>,
+    /// The names of all planned files and folders, so that neither a renamed file nor a partial one takes
+    /// the place of another.
+    names: Arc<Mutex<HashSet<String>>>,
     /// Locked while the user is asked, so that there is one question at a time.
     policy: tokio::sync::Mutex<Existing>,
     ask: Ask,
@@ -180,7 +186,10 @@ impl Connection {
                 done: 0,
             });
         };
-        let partial = self.fetch(entry, target, &on_bytes, cancel).await?;
+        let is_planned: IsPlanned = Arc::new(|_| false);
+        let partial = self
+            .fetch(entry, target, &is_planned, &on_bytes, cancel)
+            .await?;
         let (target, entry) = (target.to_owned(), entry.clone());
         blocking(move || partial.publish(&target, &entry, true)).await?;
         Ok(())
@@ -214,7 +223,12 @@ impl Connection {
                 (entry.clone(), path)
             })
             .collect();
-        let names = files.iter().map(|(_, path)| comparable(path)).collect();
+        let below = |path: &&Path| path.starts_with(destination) && *path != destination;
+        let names = files
+            .iter()
+            .flat_map(|(_, path)| path.ancestors().take_while(below))
+            .map(comparable)
+            .collect();
         let job = Arc::new(Job {
             connection: self.clone(),
             plan: files,
@@ -222,7 +236,7 @@ impl Connection {
             done: AtomicUsize::new(0),
             bytes: AtomicU64::new(0),
             total_bytes: plan.total_bytes,
-            names: Mutex::new(names),
+            names: Arc::new(Mutex::new(names)),
             policy: tokio::sync::Mutex::new(existing),
             ask,
             report,
@@ -255,6 +269,7 @@ impl Connection {
         &self,
         entry: &Entry,
         target: &Path,
+        is_planned: &IsPlanned,
         on_bytes: &(dyn Fn(u64) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Partial> {
@@ -263,8 +278,8 @@ impl Connection {
             let request = self.client.get_object().bucket(self.bucket());
             let response = request.key(&entry.key).send().await?;
             let expected = response.content_length().unwrap_or(-1);
-            let path = target.to_owned();
-            let mut partial = blocking(move || Partial::create(&path)).await?;
+            let (path, is_planned) = (target.to_owned(), is_planned.clone());
+            let mut partial = blocking(move || Partial::create(&path, &is_planned)).await?;
             let mut body = response.body;
             let mut received = 0;
             while let Some(chunk) = body.next().await {
@@ -378,9 +393,14 @@ impl Job {
                 .fetch_add(bytes.wrapping_sub(before), Ordering::Relaxed);
             self.progress(&entry.key, false);
         };
+        let names = self.names.clone();
+        let is_planned: IsPlanned = Arc::new(move |path| {
+            let names = names.lock().unwrap_or_else(|e| e.into_inner());
+            names.contains(&comparable(path))
+        });
         let mut partial = self
             .connection
-            .fetch(entry, &target, &on_bytes, &self.cancel)
+            .fetch(entry, &target, &is_planned, &on_bytes, &self.cancel)
             .await?;
         // Something may have created the file during the download.
         loop {

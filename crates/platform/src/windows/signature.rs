@@ -140,8 +140,8 @@ pub fn verify(manifest: &Manifest, public_key: &str) -> bool {
 mod tests {
     use super::*;
 
-    const MANIFEST: &[u8] = include_bytes!("../../core/tests/fixtures/manifest.json");
-    const KEY: &str = include_str!("../../core/tests/fixtures/manifest-public-key.txt");
+    const MANIFEST: &[u8] = include_bytes!("../../../core/tests/fixtures/manifest.json");
+    const KEY: &str = include_str!("../../../core/tests/fixtures/manifest-public-key.txt");
 
     fn manifest() -> Manifest {
         Manifest::parse(MANIFEST).unwrap()

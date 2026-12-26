@@ -182,12 +182,17 @@ pub struct Added {
 }
 
 struct Run {
+    /// Tells runs apart, so that the end of one never affects the next.
+    number: u64,
     cancel: CancellationToken,
     stopping: bool,
 }
 
 struct State {
     entries: Vec<Entry>,
+    /// Removed from the list, but their upload has not ended yet.
+    leaving: Vec<Entry>,
+    runs: u64,
     next_id: ItemId,
     changed: BTreeSet<ItemId>,
     order_changed: bool,
@@ -225,6 +230,8 @@ impl Queue {
         Self(Arc::new(Inner {
             state: Mutex::new(State {
                 entries: Vec::new(),
+                leaving: Vec::new(),
+                runs: 0,
                 next_id: 1,
                 changed: BTreeSet::new(),
                 order_changed: false,
@@ -250,7 +257,11 @@ impl Queue {
     /// Changes one file and tells the user interface.
     fn update(&self, id: ItemId, change: impl FnOnce(&mut Item)) {
         let mut state = self.lock();
-        if let Some(entry) = state.entries.iter_mut().find(|entry| entry.item.id == id) {
+        let State {
+            entries, leaving, ..
+        } = &mut *state;
+        let mut all = entries.iter_mut().chain(leaving);
+        if let Some(entry) = all.find(|entry| entry.item.id == id) {
             change(&mut entry.item);
             state.changed.insert(id);
         }
@@ -393,12 +404,16 @@ impl Queue {
     /// Returns false if a run is still going on.
     pub fn start(&self, connection: Connection, settings: &Settings, ask: Ask) -> bool {
         let cancel = CancellationToken::new();
+        let number;
         {
             let mut state = self.lock();
             if state.run.is_some() {
                 return false;
             }
+            state.runs += 1;
+            number = state.runs;
             state.run = Some(Run {
+                number,
                 cancel: cancel.clone(),
                 stopping: false,
             });
@@ -406,9 +421,10 @@ impl Queue {
             state.speed = SpeedEstimator::new(done, Instant::now());
             state.run_time = Duration::ZERO;
             state.run_started = Some(Instant::now());
+            // Changed together with `run`, so that a run that just ended cannot undo it.
+            self.0.paused.send_replace(false);
+            self.0.running.send_replace(true);
         }
-        self.0.paused.send_replace(false);
-        self.0.running.send_replace(true);
         let uploader = Uploader {
             connection,
             options: Options::from(settings),
@@ -417,9 +433,13 @@ impl Queue {
         };
         let queue = self.clone();
         self.0.runtime.spawn(async move {
-            // Clears the running state even after a panic.
-            let _guard = RunGuard(queue.clone());
-            while let Some((id, file, key, control)) = queue.take_next(&cancel) {
+            // Ends the run even after a panic.
+            let _guard = RunGuard(queue.clone(), number);
+            loop {
+                queue.wait_while_paused(&cancel).await;
+                let Some((id, file, key, control)) = queue.take_next(&cancel) else {
+                    break;
+                };
                 queue.upload_one(&uploader, id, file, key, control).await;
             }
         });
@@ -432,11 +452,15 @@ impl Queue {
         cancel: &CancellationToken,
     ) -> Option<(ItemId, LocalFile, String, Control)> {
         let mut state = self.lock();
-        if cancel.is_cancelled() {
-            return None;
-        }
         let next = |entry: &&mut Entry| entry.item.status == Status::Queued;
-        let entry = state.entries.iter_mut().find(next)?;
+        let entry = match state.entries.iter_mut().find(next) {
+            Some(entry) if !cancel.is_cancelled() => entry,
+            // In the same step as the search, so that a file added now finds the queue stopped.
+            _ => {
+                self.end_run(&mut state);
+                return None;
+            }
+        };
         let token = cancel.child_token();
         entry.cancel = Some(token.clone());
         entry.item.status = Status::Preparing;
@@ -456,6 +480,23 @@ impl Queue {
         drop(state);
         (self.0.on_change)();
         Some(result)
+    }
+
+    fn end_run(&self, state: &mut State) {
+        state.run = None;
+        if let Some(started) = state.run_started.take() {
+            state.run_time += started.elapsed();
+        }
+        self.0.paused.send_replace(false);
+        self.0.running.send_replace(false);
+    }
+
+    async fn wait_while_paused(&self, cancel: &CancellationToken) {
+        let mut paused = self.0.paused.subscribe();
+        tokio::select! {
+            () = cancel.cancelled() => {}
+            _ = paused.wait_for(|paused| !paused) => {}
+        }
     }
 
     async fn upload_one(
@@ -511,6 +552,7 @@ impl Queue {
             if let Some(entry) = state.entries.iter_mut().find(|entry| entry.item.id == id) {
                 entry.cancel = None;
             }
+            state.leaving.retain(|entry| entry.item.id != id);
         }
         if stop_all {
             self.stop(true);
@@ -559,10 +601,10 @@ impl Queue {
 
     /// Starts no new parts or files. Parts that are being sent still finish, and so does a small file.
     pub fn pause(&self) {
-        if !self.is_running() || self.0.paused.send_replace(true) {
+        let mut state = self.lock();
+        if state.run.is_none() || self.0.paused.send_replace(true) {
             return;
         }
-        let mut state = self.lock();
         state.speed.mark_idle(Instant::now());
         let State {
             entries, changed, ..
@@ -583,10 +625,10 @@ impl Queue {
     }
 
     pub fn resume(&self) {
+        let mut state = self.lock();
         if !self.0.paused.send_replace(false) {
             return;
         }
-        let mut state = self.lock();
         state.speed.mark_idle(Instant::now());
         let State {
             entries, changed, ..
@@ -707,26 +749,28 @@ impl Queue {
 
     fn remove_where(&self, matches: impl Fn(&Item) -> bool) {
         let mut state = self.lock();
-        let before = state.entries.len();
-        state.entries.retain(|entry| !matches(&entry.item));
-        state.order_changed |= state.entries.len() != before;
+        let (removed, kept) = std::mem::take(&mut state.entries)
+            .into_iter()
+            .partition::<Vec<_>, _>(|entry| matches(&entry.item));
+        state.entries = kept;
+        state.order_changed |= !removed.is_empty();
+        // What is still being uploaded has to be followed to its end, for the history.
+        let active = removed.into_iter().filter(|entry| entry.cancel.is_some());
+        state.leaving.extend(active);
         drop(state);
         (self.0.on_change)();
     }
 }
 
-struct RunGuard(Queue);
+struct RunGuard(Queue, u64);
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
         let mut state = self.0.lock();
-        state.run = None;
-        if let Some(started) = state.run_started.take() {
-            state.run_time += started.elapsed();
+        if state.run.as_ref().is_some_and(|run| run.number == self.1) {
+            self.0.end_run(&mut state);
         }
         drop(state);
-        self.0.0.paused.send_replace(false);
-        self.0.0.running.send_replace(false);
         (self.0.0.on_change)();
     }
 }

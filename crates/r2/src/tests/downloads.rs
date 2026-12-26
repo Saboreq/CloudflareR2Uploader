@@ -290,3 +290,43 @@ async fn a_single_download_replaces_the_chosen_file() {
     assert!(fs::read(&target).unwrap() == pattern(300_000));
     assert_eq!(f.names("out"), ["chosen.bin"]);
 }
+
+/// An object may be called like the partial file of another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn partial_files_never_take_the_name_of_another_object() {
+    let f = Fixture::new().await;
+    let contents = pattern(2 * MIB);
+    f.server.put("d/a.bin", contents.clone());
+    f.server.put("d/a.bin.r2partial", "leftover");
+    f.server.set_faults(Faults {
+        bytes_per_second: 8 * MIB as u64,
+        rules: Vec::new(),
+    });
+    let result = f.download_with(&[folder("d/")], Existing::Overwrite).await;
+    assert_eq!((result.count, result.failures.len()), (2, 0));
+    assert_eq!(f.names("out/d"), ["a.bin", "a.bin.r2partial"]);
+    assert!(fs::read(f.path("out/d/a.bin")).unwrap() == contents);
+    assert_eq!(
+        fs::read(f.path("out/d/a.bin.r2partial")).unwrap(),
+        b"leftover"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_file_does_not_take_the_name_of_a_folder() {
+    let f = Fixture::new().await;
+    f.server.put("d/report", "file");
+    f.server.put("d/report (1)/a.txt", "inside");
+    f.file("out/d/report", b"mine");
+    let result = f.download_with(&[folder("d/")], Existing::Rename).await;
+    assert_eq!(
+        (result.count, result.renamed),
+        (2, 1),
+        "{:?}",
+        result.failures
+    );
+    assert_eq!(
+        f.names("out/d"),
+        ["report", "report (1)/a.txt", "report (2)"]
+    );
+}

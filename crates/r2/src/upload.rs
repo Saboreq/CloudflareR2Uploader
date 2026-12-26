@@ -14,6 +14,7 @@ use std::{
 
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart as SdkPart};
 use chrono::{DateTime, Utc};
+use md5::{Digest, Md5};
 use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use uploader_core::{
@@ -192,17 +193,23 @@ impl Uploader {
         let cancelled = Outcome::Cancelled { parts_kept: false };
         object_key::validate(key).map_err(Error::Invalid)?;
         file.check_unchanged()?;
-        let key = match self.resolve_conflict(file, key, &control.cancel).await {
-            Ok(Destination::Key(key)) => key,
-            Ok(Destination::Skip) => return Ok(Outcome::Skipped),
-            Ok(Destination::CancelAll) => return Ok(Outcome::CancelledAll),
-            Err(Error::Cancelled) => return Ok(cancelled),
-            Err(error) => return Err(error),
+        let key = loop {
+            if control.wait_while_paused().await.is_err() {
+                return Ok(cancelled);
+            }
+            let key = match self.resolve_conflict(file, key, &control.cancel).await {
+                Ok(Destination::Key(key)) => key,
+                Ok(Destination::Skip) => return Ok(Outcome::Skipped),
+                Ok(Destination::CancelAll) => return Ok(Outcome::CancelledAll),
+                Err(Error::Cancelled) => return Ok(cancelled),
+                Err(error) => return Err(error),
+            };
+            // After a pause, the answer about the destination may be out of date.
+            if !control.is_paused() {
+                break key;
+            }
         };
         report(Event::Key(key.clone()));
-        if control.wait_while_paused().await.is_err() {
-            return Ok(cancelled);
-        }
         report(Event::Uploading);
 
         let content_type = mime::content_type(&key_or_file_name(&key, file));
@@ -400,6 +407,26 @@ impl Uploader {
         );
         Ok(Outcome::Completed { etag: stored.etag })
     }
+}
+
+/// The ETag of an object made from these parts: the MD5 of their MD5s, and their number.
+fn combined_etag(parts: &[CompletedPart]) -> Option<String> {
+    let mut digest = Md5::new();
+    for part in parts {
+        let etag = part.e_tag.as_deref()?.trim_matches('"');
+        if etag.len() != 32 || !etag.is_ascii() {
+            return None;
+        }
+        for index in (0..32).step_by(2) {
+            digest.update([u8::from_str_radix(&etag[index..index + 2], 16).ok()?]);
+        }
+    }
+    let hash: String = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Some(format!("{hash}-{}", parts.len()))
 }
 
 fn unverified(reason: &str) -> Error {
@@ -820,7 +847,7 @@ impl Multipart<'_> {
         let parts = CompletedMultipartUpload::builder()
             .set_parts(Some(parts.collect()))
             .build();
-        connection
+        let result = connection
             .retry(
                 "CompleteMultipartUpload",
                 &self.control.cancel,
@@ -836,7 +863,20 @@ impl Multipart<'_> {
                     Ok(bare_etag(response.e_tag()))
                 },
             )
-            .await
+            .await;
+        match result {
+            // R2 may have finished although its answer was lost. Then the object has the ETag that
+            // follows from the parts, and nothing else can have it.
+            Err(error) if error.code() == "NoSuchUpload" => {
+                let expected = combined_etag(state.parts());
+                let stored = self.uploader.head(self.key, &self.control.cancel).await?;
+                match (expected, stored) {
+                    (Some(expected), Some(stored)) if stored.etag == expected => Ok(expected),
+                    _ => Err(error),
+                }
+            }
+            result => result,
+        }
     }
 
     /// Ends a cancelled upload: either its parts stay for later, or they are removed from R2.

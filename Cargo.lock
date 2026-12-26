@@ -5930,10 +5930,12 @@ dependencies = [
 name = "uploader-platform"
 version = "2.0.0-rc.1"
 dependencies = [
+ "chrono",
  "sha2",
  "tempfile",
  "uploader-core",
  "windows",
+ "windows-core",
  "zeroize",
 ]
 
@@ -5947,6 +5949,7 @@ dependencies = [
  "chrono",
  "fake-r2",
  "http-body",
+ "md-5",
  "quick-xml",
  "rand",
  "serde",

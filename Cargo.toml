@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 fake-r2 = { path = "crates/fake-r2" }
 uploader-core = { path = "crates/core" }
+uploader-platform = { path = "crates/platform" }
 uploader-r2 = { path = "crates/r2" }
 
 base64 = "0.22"

@@ -18,6 +18,8 @@ use windows::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::LoadError;
+
 pub struct CredentialFile {
     path: PathBuf,
 }
@@ -27,20 +29,19 @@ impl CredentialFile {
         Self { path: path.into() }
     }
 
-    /// Returns the saved credentials. A file of another user or a damaged one counts as empty.
-    /// `single_profile_id` receives the entry of a file from before bucket profiles.
-    pub fn load(&self, single_profile_id: &str, log: &Log) -> CredentialSet {
+    /// Returns the saved credentials. `single_profile_id` receives the entry of a file from before bucket
+    /// profiles.
+    pub fn load(&self, single_profile_id: &str, log: &Log) -> Result<CredentialSet, LoadError> {
         let encrypted = match fs::read(&self.path) {
-            Ok(bytes) if bytes.is_empty() => return CredentialSet::default(),
+            Ok(bytes) if bytes.is_empty() => return Ok(CredentialSet::default()),
             Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(CredentialSet::default());
+            }
             Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
-                    log.error(
-                        "Credentials.Load",
-                        &format!("The file is unreadable: {error}"),
-                    );
-                }
-                return CredentialSet::default();
+                let message = format!("The file is unreadable: {error}");
+                log.error("Credentials.Load", &message);
+                return Err(LoadError::Unreadable);
             }
         };
         let result = unprotect(&encrypted)
@@ -48,13 +49,20 @@ impl CredentialFile {
             .and_then(|plain| {
                 CredentialSet::decode(&plain, single_profile_id).map_err(|error| error.to_string())
             });
-        result.unwrap_or_else(|error| {
+        result.map_err(|error| {
             log.warning(
                 "Credentials.Load",
                 &format!("Saved credentials could not be decrypted for this Windows user: {error}"),
             );
-            CredentialSet::default()
+            LoadError::Undecryptable
         })
+    }
+
+    /// Keeps a file that cannot be decrypted, before a new one takes its place.
+    pub fn set_aside(&self) -> io::Result<()> {
+        let mut name = self.path.clone().into_os_string();
+        name.push(".invalid");
+        fs::rename(&self.path, name)
     }
 
     pub fn save(&self, credentials: &CredentialSet) -> io::Result<()> {
@@ -162,11 +170,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let file = CredentialFile::new(directory.path().join("credentials.bin"));
         let log = log(&directory);
-        assert!(file.load("", &log).is_empty());
+        assert_eq!(file.load("", &log), Ok(CredentialSet::default()));
         file.save(&sample()).unwrap();
         let stored = fs::read(&file.path).unwrap();
         assert!(!stored.windows(7).any(|bytes| bytes == b"made-up"));
-        assert_eq!(file.load("", &log), sample());
+        assert_eq!(file.load("", &log), Ok(sample()));
 
         file.clear().unwrap();
         file.clear().unwrap();
@@ -174,13 +182,21 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_credentials_count_as_empty() {
+    fn credentials_that_cannot_be_read_are_not_mistaken_for_none() {
         let directory = tempfile::tempdir().unwrap();
         let file = CredentialFile::new(directory.path().join("credentials.bin"));
-        for contents in [&b""[..], b"not encrypted"] {
-            fs::write(&file.path, contents).unwrap();
-            assert!(file.load("", &log(&directory)).is_empty());
-        }
+        let load = || file.load("", &log(&directory));
+        fs::write(&file.path, b"").unwrap();
+        assert_eq!(load(), Ok(CredentialSet::default()));
+        fs::write(&file.path, b"not encrypted").unwrap();
+        assert_eq!(load(), Err(LoadError::Undecryptable));
+        file.set_aside().unwrap();
+        assert_eq!(load(), Ok(CredentialSet::default()));
+        let kept = directory.path().join("credentials.bin.invalid");
+        assert_eq!(fs::read(kept).unwrap(), b"not encrypted");
+
+        fs::create_dir(&file.path).unwrap();
+        assert_eq!(load(), Err(LoadError::Unreadable));
     }
 
     /// CI lets the .NET app write one file and read the other.
@@ -191,7 +207,7 @@ mod tests {
         };
         let directory = tempfile::tempdir().unwrap();
         let from_dotnet = CredentialFile::new(folder.join("from-dotnet/credentials.bin"));
-        assert_eq!(from_dotnet.load("", &log(&directory)), sample());
+        assert_eq!(from_dotnet.load("", &log(&directory)), Ok(sample()));
         let to_dotnet = CredentialFile::new(folder.join("from-rust/credentials.bin"));
         to_dotnet.save(&sample()).unwrap();
     }

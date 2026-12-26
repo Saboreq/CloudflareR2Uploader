@@ -585,3 +585,111 @@ async fn wrong_keys_and_buckets_are_named() {
         u.item(id).error
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_taken_during_a_pause_is_noticed() {
+    for after in [
+        Rule::new("HeadObject", Fault::Delay { milliseconds: 200 }).after(2),
+        Rule::new("PutObject", Fault::Delay { milliseconds: 200 }),
+    ] {
+        let mut u = uploads().await;
+        u.fixture.settings.overwrite_behavior = OverwriteBehavior::Skip.stored();
+        let checking = after.operation == "HeadObject";
+        u.fixture.server.set_rules([after]);
+        u.add("1.txt", b"1");
+        let id = u.add("2.txt", b"new");
+        assert!(u.start());
+        // Once between the files, and once during the check of the second file.
+        let (operation, count) = if checking {
+            ("HeadObject", 3)
+        } else {
+            ("PutObject", 1)
+        };
+        u.until("the moment comes", || {
+            u.fixture.server.count(operation) == count
+        })
+        .await;
+        u.queue.pause();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(u.fixture.server.count("PutObject"), 1);
+        u.fixture.server.put("2.txt", "someone else's");
+        u.queue.resume();
+        u.queue.wait_until_idle().await;
+        assert_eq!(u.status(id), Status::Skipped);
+        assert_eq!(
+            u.fixture.server.object("2.txt").unwrap().data,
+            "someone else's"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_removed_while_it_is_checked_is_still_reported() {
+    let u = uploads().await;
+    let slow = Fault::Delay { milliseconds: 300 };
+    u.fixture.server.set_rules([Rule::new("PutObject", slow)]);
+    let id = u.add("a.txt", b"x");
+    assert!(u.start());
+    u.until("it is sent", || u.fixture.server.count("PutObject") == 1)
+        .await;
+    u.queue.remove(id, false);
+    assert!(u.queue.item(id).is_none());
+    assert_eq!(u.queue.take_changes().order, Some(vec![]));
+    // The same file can be added again at once.
+    let again = u.add("a.txt", b"x");
+    u.queue.wait_until_idle().await;
+    let finished: Vec<_> = u
+        .finished
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|i| (i.id, i.status))
+        .collect();
+    assert_eq!(
+        finished,
+        [(id, Status::Cancelled), (again, Status::Completed)]
+    );
+}
+
+/// `wait_until_idle` decides whether the app may exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn ending_and_starting_runs_do_not_mix() {
+    let u = uploads().await;
+    for round in 0..200 {
+        let id = u.add(&format!("{round}.txt"), b"");
+        while !u.start() {
+            assert!(u.queue.is_running());
+            tokio::task::yield_now().await;
+            if u.item(id).status.is_finished() {
+                break;
+            }
+        }
+        u.queue.wait_until_idle().await;
+        assert_eq!(u.status(id), Status::Completed);
+        assert!(!u.queue.is_running());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_at_the_very_end_is_recovered() {
+    let u = uploads().await;
+    u.fixture
+        .server
+        .set_rules([Rule::new("CompleteMultipartUpload", Fault::LoseAnswer).times(1)]);
+    let id = u.add("big.bin", &pattern(9 * MIB));
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.states(), 0);
+
+    // Another object under the same name must not count.
+    let gone = Fault::Error {
+        status: 404,
+        code: "NoSuchUpload".to_owned(),
+    };
+    u.fixture
+        .server
+        .set_rules([Rule::new("CompleteMultipartUpload", gone)]);
+    let id = u.add("other.bin", &pattern(9 * MIB));
+    u.run().await;
+    assert_eq!(u.status(id), Status::Failed);
+}
