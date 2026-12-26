@@ -48,3 +48,7 @@
 
 - Settings open with Milestone 5. Until then the app uses the settings and credentials of 1.x.
 - Tray notifications, minimising to the tray and the start with Windows follow in Milestone 6.
+
+## Measured in CI on Windows
+
+Release build, not configured, 8 seconds after the start: 3.2 MB of private memory with `--background` and 7.6 MB with the window open. CI fails above 80 MB.
