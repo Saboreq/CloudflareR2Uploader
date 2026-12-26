@@ -489,17 +489,83 @@ async fn a_file_that_changes_during_the_upload_fails() {
             .append(true)
             .open(u.fixture.path("a.bin"));
         #[cfg(windows)]
-        assert!(file.is_err(), "Windows keeps other programs from writing");
+        {
+            assert!(file.is_err(), "Windows keeps other programs from writing");
+            u.queue.wait_until_idle().await;
+            assert_eq!(u.status(id), Status::Completed);
+            let file = std::fs::File::options()
+                .append(true)
+                .open(u.fixture.path("a.bin"));
+            assert!(file.is_ok(), "the file is free after the upload");
+        }
         #[cfg(not(windows))]
         {
             std::io::Write::write_all(&mut file.unwrap(), b"more").unwrap();
             u.queue.wait_until_idle().await;
             assert_eq!(u.status(id), Status::Failed);
         }
-        u.queue.stop(false);
-        u.queue.wait_until_idle().await;
-        let _ = id;
     }
+}
+
+/// A paused upload lets other programs change the file, and notices it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_during_a_pause_fails() {
+    let u = uploads().await;
+    let slow = Fault::Delay { milliseconds: 100 };
+    u.fixture.server.set_rules([Rule::new("UploadPart", slow)]);
+    let id = u.add("a.bin", &pattern(40 * MIB));
+    assert!(u.start());
+    u.until("parts are sent", || {
+        u.fixture.server.count("UploadPart") > 0
+    })
+    .await;
+    u.queue.pause();
+    u.until("it is paused", || u.status(id) == Status::Paused)
+        .await;
+    // The last parts still finish.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let mut file = std::fs::File::options()
+        .append(true)
+        .open(u.fixture.path("a.bin"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"more").unwrap();
+    drop(file);
+    u.queue.resume();
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(id), Status::Failed);
+    assert!(u.fixture.server.object("a.bin").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_file_has_one_path() {
+    let u = uploads().await;
+    let path = u.fixture.file("dir/a.txt", b"x");
+    let scan = Scan::of(std::slice::from_ref(&path));
+    assert_eq!(scan.files[0].0.path, std::path::absolute(&path).unwrap());
+    let text = path.to_str().unwrap();
+    #[allow(unused_mut)]
+    let mut same = vec![path.clone(), text.replace("dir", "./dir").into()];
+    #[cfg(windows)]
+    same.extend([
+        text.replace('\\', "/").into(),
+        text.replace("dir", r"dir\..\dir").into(),
+        text.to_uppercase().into(),
+        // Windows opens long paths only without "." and ".." in them, and Rust sees to that.
+        text.replace("dir", &format!(r"{}dir", r"dir\..\".repeat(60)))
+            .into(),
+    ]);
+    let scan = Scan::of(&same);
+    assert_eq!((scan.files.len(), scan.unreadable.len()), (same.len(), 0));
+    let added = u.queue.add(scan, &u.fixture.settings);
+    assert_eq!((added.added, added.duplicates), (1, same.len() - 1));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_relative_path_becomes_absolute() {
+    let file = crate::upload::LocalFile::read(std::path::Path::new("Cargo.toml")).unwrap();
+    let expected = std::env::current_dir().unwrap().join("Cargo.toml");
+    assert_eq!(file.path, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

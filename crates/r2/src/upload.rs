@@ -41,6 +41,8 @@ const REPORT_INTERVAL: Duration = Duration::from_millis(100);
 /// A file as it was when it was added.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalFile {
+    /// Absolute, and on Windows with backslashes and without "." or "..", as the .NET app stores it. So the
+    /// same file always has the same path.
     pub path: PathBuf,
     pub size: u64,
     pub modified: DateTime<Utc>,
@@ -53,7 +55,7 @@ impl LocalFile {
             return Err(std::io::ErrorKind::IsADirectory.into());
         }
         Ok(Self {
-            path: path.to_owned(),
+            path: std::path::absolute(path)?,
             size: metadata.len(),
             modified: time::from_system(metadata.modified()?),
         })
@@ -69,6 +71,27 @@ impl LocalFile {
             std::io::ErrorKind::InvalidData,
             "The file changed on disk after it was added. Retry to upload its current contents.",
         )))
+    }
+}
+
+/// Keeps other programs from changing the file on Windows, for as long as it is uploaded. A paused upload
+/// lets go of it, because a pause can last for hours.
+struct Hold<'a> {
+    file: &'a LocalFile,
+    handle: Option<fs::File>,
+}
+
+impl Hold<'_> {
+    async fn hold(&mut self) -> Result<()> {
+        if self.handle.is_none() {
+            self.file.check_unchanged()?;
+            self.handle = Some(open_checked(self.file).await?);
+        }
+        Ok(())
+    }
+
+    fn release(&mut self) {
+        self.handle = None;
     }
 }
 
@@ -193,14 +216,18 @@ impl Uploader {
         report: Report,
     ) -> Result<Outcome> {
         object_key::validate(key).map_err(Error::Invalid)?;
-        file.check_unchanged()?;
+        let mut hold = Hold { file, handle: None };
         let mut rounds = 0;
         // The large upload that found its key taken. Its parts are complete.
         let mut taken: Option<String> = None;
         let (key, etag) = loop {
+            if control.is_paused() {
+                hold.release();
+            }
             if control.wait_while_paused().await.is_err() {
                 return Ok(self.cancelled(file, taken, &control).await);
             }
+            hold.hold().await?;
             let (key, must_be_new) = match self.resolve_conflict(file, key, &control.cancel).await {
                 Ok(Destination::Key { key, must_be_new }) => (key, must_be_new),
                 Ok(Destination::Skip) => {
@@ -223,7 +250,7 @@ impl Uploader {
             report(Event::Key(key.clone()));
             report(Event::Uploading);
             match self
-                .send(file, &key, must_be_new, &control, &report)
+                .send(&mut hold, &key, must_be_new, &control, &report)
                 .await?
             {
                 Sent::Done(etag) => break (key, etag),
@@ -244,18 +271,20 @@ impl Uploader {
 
     async fn send(
         &self,
-        file: &LocalFile,
+        hold: &mut Hold<'_>,
         key: &str,
         must_be_new: bool,
         control: &Control,
         report: &Report,
     ) -> Result<Sent> {
+        let file = hold.file;
         if file.size >= self.options.multipart_threshold {
             let upload = Multipart {
                 uploader: self,
                 file,
                 key,
                 must_be_new,
+                hold,
                 content_type: mime::content_type(&key_or_file_name(key, file)),
                 control: control.clone(),
                 report: report.clone(),
@@ -669,17 +698,18 @@ enum Sent {
     Taken,
 }
 
-struct Multipart<'a> {
+struct Multipart<'a, 'b> {
     uploader: &'a Uploader,
     file: &'a LocalFile,
     key: &'a str,
     must_be_new: bool,
+    hold: &'a mut Hold<'b>,
     content_type: &'a str,
     control: Control,
     report: Report,
 }
 
-impl Multipart<'_> {
+impl Multipart<'_, '_> {
     fn connection(&self) -> &Connection {
         &self.uploader.connection
     }
@@ -873,7 +903,12 @@ impl Multipart<'_> {
                         break;
                     }
                     tracker.idle();
-                    if let Err(error) = self.control.wait_while_paused().await {
+                    self.hold.release();
+                    let mut result = self.control.wait_while_paused().await;
+                    if result.is_ok() {
+                        result = self.hold.hold().await;
+                    }
+                    if let Err(error) = result {
                         failure = Some(error);
                         break;
                     }

@@ -21,3 +21,4 @@ Review: six findings fixed, each with a test. The most serious: a partial file c
 - "Cancel all" at the question about an existing object stops the whole queue, because that is what the button says. 1.x cancelled only that file. Parts that were uploaded are kept.
 - Without the user's consent to overwrite, `PutObject` and `CompleteMultipartUpload` carry `If-None-Match: *`, which R2 supports for both. After a 412 the policy is applied again. A failed condition on `CompleteMultipartUpload` drops all parts on R2's side, so the engine looks once more right before it, and the parts survive in nearly every case.
 - Known limit: moving and renaming inside the bucket checks the name first and then copies without a condition.
+- An upload keeps its file open from the first check to the last, so that other programs cannot write to it on Windows. While it is paused it lets go of the file, because a pause can last for hours, and checks it again before it goes on.
