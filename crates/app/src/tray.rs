@@ -218,7 +218,7 @@ impl App {
 
     pub fn is_window_visible(&self) -> bool {
         self.window()
-            .is_some_and(|window| !window.window().is_minimized())
+            .is_some_and(|window| !crate::files_in::is_minimized(window.window()))
     }
 
     pub fn window_minimized_or_restored(&self) {

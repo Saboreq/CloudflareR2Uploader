@@ -29,6 +29,13 @@ fn native_handle(window: &slint::winit_030::winit::window::Window) -> isize {
     }
 }
 
+/// Asks Windows. Slint's own answer is only updated after its events were handled.
+pub fn is_minimized(window: &slint::Window) -> bool {
+    window
+        .with_winit_window(|window| window.is_minimized() == Some(true))
+        .unwrap_or(false)
+}
+
 pub fn accept(window: &MainWindow, app: &Rc<App>) {
     // The native window does not exist yet. Its first event is the first chance to set it up, and comes
     // before anything can be dropped.
@@ -42,7 +49,7 @@ pub fn accept(window: &MainWindow, app: &Rc<App>) {
             if let Some(app) = app.upgrade() {
                 app.keep_placement(window);
             }
-            let is_minimized = window.is_minimized();
+            let is_minimized = is_minimized(window);
             if was_minimized.replace(is_minimized) != is_minimized {
                 on_ui(|app| app.window_minimized_or_restored());
             }

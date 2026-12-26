@@ -1,6 +1,6 @@
 //! The tray icon, notifications, and updates.
 
-use slint::platform::WindowEvent;
+use slint::winit_030::WinitWindowAccessor;
 use uploader_platform::{
     test_updates::{Key, Reply, Server},
     update::Channel,
@@ -208,8 +208,15 @@ impl SelfTest {
         if !cfg!(windows) {
             return;
         }
+        // Like the button in the title bar, without telling Slint.
+        let minimize = || {
+            let window = self.window();
+            window
+                .window()
+                .with_winit_window(|window| window.set_minimized(true));
+        };
         self.change(|settings| settings.minimize_to_tray = false);
-        self.window().window().set_minimized(true);
+        minimize();
         self.until("a minimised window counts as hidden", || {
             !self.app.tray_icon().get_window_visible()
         })
@@ -221,7 +228,7 @@ impl SelfTest {
         self.change(|settings| settings.minimize_to_tray = true);
         pause(300).await;
         let size = self.window().window().size();
-        self.window().window().set_minimized(true);
+        minimize();
         self.until("minimising moves the app to the tray", || {
             self.app.window().is_none()
         })
