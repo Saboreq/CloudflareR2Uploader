@@ -156,7 +156,7 @@ try {
         'licenses\Rust-standard-library.html'
     )
     if ($hasUpdateUrl) { $expected += 'update-source.json' }
-    $actual = @(Get-ChildItem -LiteralPath $stagingDirectory -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($stagingDirectory, $_.FullName) })
+    $actual = @(Get-ChildItem -LiteralPath $stagingDirectory -Recurse -File | ForEach-Object { [System.IO.Path]::GetRelativePath($stagingDirectory, $_.FullName).Replace('/', '\') })
     $difference = @(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object) -CaseSensitive)
     if ($difference.Count -gt 0) { throw "The installer payload is wrong: $(($difference | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject }) -join ', ')" }
 

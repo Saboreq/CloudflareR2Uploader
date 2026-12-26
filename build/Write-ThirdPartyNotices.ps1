@@ -19,21 +19,27 @@ $noticesPath = Join-Path $repositoryRoot 'THIRD-PARTY-NOTICES.md'
 $target = 'x86_64-pc-windows-msvc'
 
 function Invoke-Cargo([string[]]$Arguments) {
-    $output = & cargo @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "cargo $($Arguments[0]) failed with exit code $LASTEXITCODE." }
-    return $output
+    # rust-toolchain.toml counts only inside the repository.
+    Push-Location -LiteralPath $repositoryRoot
+    try {
+        $output = & cargo @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "cargo $($Arguments[0]) failed with exit code $LASTEXITCODE." }
+        return $output
+    }
+    finally {
+        Pop-Location
+    }
 }
 
 function Get-ShippedPackage {
-    $manifest = Join-Path $repositoryRoot 'Cargo.toml'
-    $metadata = Invoke-Cargo @('metadata', '--manifest-path', $manifest, '--locked', '--format-version', '1', '--filter-platform', $target) |
+    $metadata = Invoke-Cargo @('metadata', '--locked', '--format-version', '1', '--filter-platform', $target) |
         ConvertFrom-Json -AsHashtable
     $known = @{}
     foreach ($package in $metadata.packages) { $known["$($package.name) $($package.version)"] = $package }
 
     # Build tools and procedural macros run while compiling and are not part of the program.
     $lines = Invoke-Cargo @(
-        'tree', '--manifest-path', $manifest, '--locked', '-p', 'uploader-app', '--target', $target,
+        'tree', '--locked', '-p', 'uploader-app', '--target', $target,
         '-e', 'normal,no-proc-macro', '--prefix', 'none', '--no-dedupe', '-f', '{p}')
     $names = [System.Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
     foreach ($line in $lines) {

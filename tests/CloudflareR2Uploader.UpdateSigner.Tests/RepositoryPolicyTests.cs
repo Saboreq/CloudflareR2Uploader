@@ -480,7 +480,7 @@ updates:
                 Assert.IsFalse(
                     workflow.Contains("pull_request_target", StringComparison.Ordinal),
                     RelativePath(path) + " must not run foreign code with rights of this repository.");
-                int writes = Regex.Matches(workflow, @":\s*write(?:-all)?\b", RegexOptions.CultureInvariant).Count;
+                int writes = Regex.Count(workflow, @":\s*write(?:-all)?\b", RegexOptions.CultureInvariant);
                 if (Path.GetFileName(path) != "release.yml")
                 {
                     Assert.AreEqual(0, writes, RelativePath(path) + " asks for write access.");
@@ -558,7 +558,7 @@ updates:
                 .ToArray();
             CollectionAssert.AreEquivalent(expected, removed);
             // RemoveOldFile is the only place that deletes files.
-            Assert.AreEqual(1, Regex.Matches(installer, @"\bDeleteFile\(", RegexOptions.CultureInvariant).Count);
+            Assert.AreEqual(1, Regex.Count(installer, @"\bDeleteFile\(", RegexOptions.CultureInvariant));
         }
 
         [TestMethod]
