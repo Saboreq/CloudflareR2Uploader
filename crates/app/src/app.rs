@@ -620,8 +620,7 @@ fn log_panics(log: Arc<Log>) {
     }));
 }
 
-// On Windows, the test program has no test here.
-#[cfg(all(test, any(unix, not(feature = "test-build"))))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -663,5 +662,33 @@ mod tests {
         let (settings, _) = SettingsStore::new(&path).load(&app.log);
         assert_eq!(settings.active_profile().bucket_name, "precious");
         assert_eq!(settings.part_size_mib, 16);
+    }
+
+    #[test]
+    fn credentials_that_must_be_forgotten_do_not_survive() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(folder.path());
+        let log = Log::new(paths.log_dir(), 1);
+        let store = SettingsStore::new(paths.settings_file());
+        let (mut settings, _) = store.load(&log);
+        settings.forget_credentials_on_exit = true;
+        store.save(&mut settings).unwrap();
+        let id = settings.active_bucket_profile_id.clone();
+        let file = CredentialFile::new(paths.credentials_file());
+        let mut saved = CredentialSet::default();
+        saved.set(&id, Credentials::new("made-up-id", "made-up-secret"));
+        let is_there = || file.load(&id, &log).unwrap().get(&id).is_some();
+
+        // The app was killed before it could forget them.
+        file.save(&saved).unwrap();
+        assert!(is_there());
+        let app = App::new(paths.clone()).unwrap();
+        assert!(app.credentials(&id).is_none());
+        assert!(!is_there());
+
+        // The user signs out of Windows.
+        file.save(&saved).unwrap();
+        app.session_ending();
+        assert!(!is_there());
     }
 }

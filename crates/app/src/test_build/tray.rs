@@ -109,7 +109,7 @@ impl SelfTest {
         self.slow_down(200_000);
         self.upload(
             "tray/",
-            &[("secret-1.bin", 90_000), ("secret-2.bin", 90_000)],
+            &[("secret-1.bin", 400_000), ("secret-2.bin", 400_000)],
         )
         .await;
         self.app.hide_window();
@@ -132,7 +132,7 @@ impl SelfTest {
             bytes_per_second: 200_000,
             rules: vec![Rule::new("PutObject", denied).times(1)],
         });
-        self.upload("tray/", &[("bad.bin", 90_000), ("good.bin", 90_000)])
+        self.upload("tray/", &[("bad.bin", 400_000), ("good.bin", 400_000)])
             .await;
         self.app.hide_window();
         self.until("a notification reports the failure", || {
@@ -244,6 +244,15 @@ impl SelfTest {
 
         let server = Server::start();
         let key = Key::generate();
+        // Windows has this for certain, so it must not go unnoticed there.
+        if !uploader_platform::signature::is_valid_public_key(&key.public()) {
+            assert!(
+                std::env::var_os("WINEPREFIX").is_some(),
+                "keys cannot be read"
+            );
+            self.say("SKIPPED: Wine cannot check signatures, so updates were not tested.");
+            return;
+        }
         let setup = vec![7; 300_000];
         let mut manifest = server.manifest("99.0.0", &setup);
         app.set_update_channel(Channel::new(server.source(&key)));

@@ -13,6 +13,7 @@ use std::{
 
 use aws_smithy_http_client::{
     Connector,
+    proxy::ProxyConfig,
     tls::{Provider, rustls_provider::CryptoMode},
 };
 use aws_smithy_runtime_api::{
@@ -283,7 +284,9 @@ struct Body {
 impl Body {
     /// Follows redirects, but never to an address without HTTPS.
     async fn get(mut url: Url, version: &str) -> Result<Self> {
+        // The same as for R2.
         let connector = Connector::builder()
+            .proxy_config(ProxyConfig::from_env())
             .tls_provider(Provider::Rustls(CryptoMode::AwsLc))
             .build();
         for _ in 0..=MAX_REDIRECTS {

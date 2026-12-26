@@ -79,6 +79,25 @@ pub fn show(title: &str, text: &str, is_warning: bool) -> bool {
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
 }
 
+/// Tells the app the same as an installer that needs it to close, a moment from now. Call this where the
+/// icon was attached.
+#[cfg(feature = "test-build")]
+pub fn end_session_later() {
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_QUERYENDSESSION};
+    const CLOSE_APP: LPARAM = LPARAM(1);
+    let window = WINDOW.get().0 as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let window = HWND(window as *mut _);
+        // SAFETY: these messages have no pointers, and Windows checks the window.
+        unsafe {
+            let answer = SendMessageW(window, WM_QUERYENDSESSION, None, Some(CLOSE_APP));
+            assert_eq!(answer.0, 1, "the app holds up the shutdown");
+            SendMessageW(window, WM_ENDSESSION, Some(WPARAM(1)), Some(CLOSE_APP));
+        }
+    });
+}
+
 /// Copies as much as fits before the zero at the end.
 fn copy(text: &str, buffer: &mut [u16]) {
     let room = buffer.len() - 1;
