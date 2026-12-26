@@ -24,6 +24,7 @@ tokio-util = "0.7"
 uploader-core.workspace = true
 uploader-platform.workspace = true
 uploader-r2.workspace = true
+url.workspace = true
 
 [build-dependencies]
 slint-build = "~1.19"

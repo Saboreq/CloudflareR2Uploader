@@ -44,7 +44,6 @@ pub fn on_ui(action: impl FnOnce(Rc<App>) + Send + 'static) {
 const STOP_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub struct App {
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub paths: AppPaths,
     pub log: Arc<Log>,
     pub history: Arc<History>,
@@ -69,9 +68,7 @@ pub struct App {
     pub upload: upload::State,
     #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub files: files::State,
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub activity: activity::State,
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub settings_page: settings::State,
     pub updates: updates::State,
 }
@@ -295,59 +292,78 @@ impl App {
 
     /// Saves what was edited on the Settings page. `credentials` are those that changed, by profile.
     /// Returns what went wrong; the changes then last until the app ends.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn apply_settings(
         self: &Rc<Self>,
         new: Settings,
         credentials: Vec<(String, Credentials)>,
     ) -> Result<(), String> {
         let old = self.settings();
+        let old_credentials = self.credentials(&old.active_bucket_profile_id);
         let is_saved = self.change_settings(|settings| *settings = new);
         let new = self.settings();
         for (id, credentials) in credentials {
             self.credentials.borrow_mut().set(&id, credentials);
         }
         // Credentials of removed buckets are not kept.
-        for profile in &old.bucket_profiles {
-            if new.profile(&profile.id).is_none() {
-                self.credentials.borrow_mut().remove(&profile.id);
-            }
+        let removed = old.bucket_profiles.iter().map(|profile| &profile.id);
+        let removed: Vec<_> = removed.filter(|id| new.profile(id).is_none()).collect();
+        for id in &removed {
+            self.credentials.borrow_mut().remove(id);
         }
-        let are_credentials_saved = self.save_credentials();
-        self.generation.set(self.generation.get() + 1);
         self.apply_theme();
-        self.connection_changed();
-        if !is_saved {
-            return Err("The settings could not be written to disk.".to_owned());
+        let active = new.active_profile();
+        if active != old.active_profile() || self.credentials(&active.id) != old_credentials {
+            self.generation.set(self.generation.get() + 1);
+            self.connection_changed();
+        } else {
+            // Nothing that is open or running has to start again.
+            self.refresh_shell();
         }
-        are_credentials_saved.map_err(|error| {
+        if new.activity_retention_days != old.activity_retention_days {
+            self.activity_retention_changed();
+        }
+        if !is_saved {
+            // The old settings are still on the disk, and so are the credentials that belong to them.
+            return Err(
+                "The settings could not be written to disk. They are used until the app exits."
+                    .to_owned(),
+            );
+        }
+        self.save_credentials(&removed).map_err(|error| {
             self.log.error("Credentials.Save", &error.to_string());
-            "The credentials could not be saved for this Windows user.".to_owned()
+            if new.remember_credentials {
+                "The settings were saved, but not the credentials. They are used until the app exits."
+            } else {
+                "The settings were saved, but the old credentials could not be deleted from the disk."
+            }
+            .to_owned()
         })
     }
 
     /// Writes the credentials, or removes the file if they are not to be remembered.
-    fn save_credentials(&self) -> std::io::Result<()> {
+    fn save_credentials(&self, removed: &[&String]) -> std::io::Result<()> {
         if !self.settings.borrow().remember_credentials {
-            return self.credential_file.clear();
+            self.credential_file.clear()?;
+            self.credentials_problem.set(None);
+            return Ok(());
         }
         match self.credentials_problem.get() {
             None => {}
-            Some(LoadError::Undecryptable) => self.credential_file.set_aside()?,
+            Some(LoadError::Undecryptable) => match self.credential_file.set_aside() {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            },
             Some(LoadError::Unreadable) => {
-                // The file may be readable by now. What was entered since then is newer.
+                // The file may be readable by now.
                 let active = self.settings.borrow().active_bucket_profile_id.clone();
-                let mut saved = self
+                let saved = self
                     .credential_file
                     .load(&active, &self.log)
                     .map_err(|_| std::io::Error::other("The saved credentials are unreadable."))?;
-                let settings = self.settings.borrow();
-                for profile in &settings.bucket_profiles {
-                    if let Some(entered) = self.credentials.borrow().get(&profile.id) {
-                        saved.set(&profile.id, entered.clone());
-                    }
-                }
-                *self.credentials.borrow_mut() = saved;
+                let entered = self.credentials.take();
+                let ids = self.settings.borrow().bucket_profiles.clone();
+                let ids = ids.iter().map(|profile| profile.id.as_str());
+                *self.credentials.borrow_mut() = merge_credentials(saved, &entered, ids, removed);
             }
         }
         self.credentials_problem.set(None);
@@ -355,7 +371,6 @@ impl App {
     }
 
     /// Forgets all credentials, in memory and on disk.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn forget_credentials(self: &Rc<Self>) -> bool {
         *self.credentials.borrow_mut() = CredentialSet::default();
         let result = self.credential_file.clear();
@@ -379,7 +394,6 @@ impl App {
     }
 
     /// Shows or hides the settings above the page.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn show_settings_layer(&self, is_open: bool) {
         if let Some(window) = self.window() {
             window.global::<Layers>().set_settings(is_open);
@@ -538,6 +552,24 @@ fn finished<T>(result: Result<T, tokio::task::JoinError>) -> T {
     }
 }
 
+/// Adds what was entered while the file could not be read to what the file contains.
+fn merge_credentials<'a>(
+    mut saved: CredentialSet,
+    entered: &CredentialSet,
+    profile_ids: impl Iterator<Item = &'a str>,
+    removed: &[&String],
+) -> CredentialSet {
+    for id in removed {
+        saved.remove(id);
+    }
+    for id in profile_ids {
+        if let Some(credentials) = entered.get(id) {
+            saved.set(id, credentials.clone());
+        }
+    }
+    saved
+}
+
 /// A release build has no console, so the log is the only place where a crash leaves a trace.
 fn log_panics(log: Arc<Log>) {
     let default = std::panic::take_hook();
@@ -545,4 +577,27 @@ fn log_panics(log: Arc<Log>) {
         log.error("App.Panic", &panic.to_string());
         default(panic);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_entered_later_are_newer_and_removed_ones_stay_removed() {
+        let set = |entries: &[(&str, &str)]| {
+            let mut set = CredentialSet::default();
+            for (id, key) in entries {
+                set.set(id, Credentials::new(*key, "secret"));
+            }
+            set
+        };
+        let saved = set(&[("1", "old"), ("2", "kept"), ("3", "gone")]);
+        let entered = set(&[("1", "new")]);
+        let removed = "3".to_owned();
+        let merged = merge_credentials(saved, &entered, ["1", "2"].into_iter(), &[&removed]);
+        assert_eq!(merged.get("1").unwrap().access_key_id, "new");
+        assert_eq!(merged.get("2").unwrap().access_key_id, "kept");
+        assert!(merged.get("3").is_none());
+    }
 }

@@ -5678,6 +5678,7 @@ dependencies = [
  "uploader-core",
  "uploader-platform",
  "uploader-r2",
+ "url",
 ]
 
 [[package]]
