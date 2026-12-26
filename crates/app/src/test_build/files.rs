@@ -29,23 +29,15 @@ impl SelfTest {
         selected.into_iter().map(|item| item.key).collect()
     }
 
-    fn press(&self, key: impl Into<slint::SharedString>, with: &[Key]) {
+    fn press_with(&self, with: Key, key: impl Into<slint::SharedString>) {
         let window = self.window();
-        let press = |text| {
-            window
-                .window()
-                .dispatch_event(WindowEvent::KeyPressed { text })
-        };
-        let release = |text| {
-            window
-                .window()
-                .dispatch_event(WindowEvent::KeyReleased { text })
-        };
-        let key = key.into();
-        with.iter().for_each(|key| press((*key).into()));
-        press(key.clone());
-        release(key);
-        with.iter().for_each(|key| release((*key).into()));
+        let text = slint::SharedString::from(with);
+        let press = WindowEvent::KeyPressed { text: text.clone() };
+        window.window().dispatch_event(press);
+        self.press(key);
+        window
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     fn mouse(&self, x: f32, y: f32, button: PointerEventButton, times: usize) {
@@ -115,35 +107,35 @@ impl SelfTest {
 
     async fn keyboard(&self) {
         let first = self.file_rows()[0].key.to_string();
-        self.press(Key::DownArrow, &[]);
+        self.press(Key::DownArrow);
         assert_eq!(self.selected_keys(), [first]);
-        self.press(Key::DownArrow, &[]);
-        self.press(Key::DownArrow, &[Key::Shift]);
+        self.press(Key::DownArrow);
+        self.press_with(Key::Shift, Key::DownArrow);
         assert_eq!(self.selected_keys().len(), 2);
-        self.press(Key::Home, &[Key::Control]);
-        self.press(" ", &[]);
+        self.press_with(Key::Control, Key::Home);
+        self.press(" ");
         assert_eq!(self.selected_keys().len(), 3);
         self.shot("files-keyboard").await;
-        self.press("a", &[Key::Control]);
+        self.press_with(Key::Control, "a");
         assert_eq!(self.selected_keys().len(), self.file_rows().len());
-        self.press(Key::Escape, &[]);
+        self.press(Key::Escape);
         assert!(self.selected_keys().is_empty());
-        self.press("f", &[Key::Control]);
+        self.press_with(Key::Control, "f");
         for letter in ["l", "i", "n", "u", "x"] {
-            self.press(letter, &[]);
+            self.press(letter);
         }
         self.until("the filter was typed", || self.file_rows().len() == 2)
             .await;
-        self.press(Key::Escape, &[]);
+        self.press(Key::Escape);
         self.until("Escape clears the filter", || self.file_rows().len() > 2)
             .await;
-        self.press(Key::Home, &[]);
-        self.press(Key::Return, &[]);
+        self.press(Key::Home);
+        self.press(Key::Return);
         self.until("Enter opens a folder", || {
             self.has_key("releases/1.7.5/linux/notes.txt")
         })
         .await;
-        self.press(Key::Backspace, &[]);
+        self.press(Key::Backspace);
         self.until("Backspace goes up and selects the folder", || {
             self.selected_keys() == ["releases/1.7.5/linux/"]
         })
@@ -157,12 +149,18 @@ impl SelfTest {
         self.until_preview("launcher-icon.png", PreviewState::Image)
             .await;
         self.shot("inspector-image").await;
+        self.check_names("the Files page with an image");
+        self.tab(20).await;
+        // A click on a row, or below the last one, returns the keyboard to the list.
+        self.mouse(300.0, 600.0, PointerEventButton::Left, 1);
+        self.select("launcher-icon.png").await;
         panel.set_zoom(panel.invoke_next_zoom(1.0, true));
         self.shot("inspector-image-zoomed").await;
         for (tab, name) in [(1, "metadata"), (2, "sharing")] {
             panel.set_tab(tab);
             panel.invoke_set_tab(tab);
             self.shot(&format!("inspector-{name}")).await;
+            self.check_names(&format!("the {name} of an object"));
         }
         panel.set_tab(0);
         panel.invoke_set_tab(0);
@@ -202,6 +200,10 @@ impl SelfTest {
         } else {
             self.say("There is no PDF renderer on this system.");
         }
+        let window = self.window();
+        window.global::<Files>().invoke_toggle_inspector();
+        self.check_memory("after previews were closed").await;
+        window.global::<Files>().invoke_toggle_inspector();
     }
 
     async fn several(&self, page: &Files<'_>) {
@@ -214,10 +216,11 @@ impl SelfTest {
         })
         .await;
         self.shot("files-several").await;
+        self.check_names("the Files page with several objects");
         page.invoke_set_grid(true);
         self.shot("files-grid").await;
-        self.press(Key::Home, &[]);
-        self.press(Key::RightArrow, &[]);
+        self.press(Key::Home);
+        self.press(Key::RightArrow);
         assert_eq!(page.get_cursor(), 1);
         page.invoke_set_grid(false);
 
@@ -232,7 +235,7 @@ impl SelfTest {
             assert_eq!(self.selected_keys().len(), 1);
             assert_eq!(page.get_cursor(), 4);
             self.shot("files-menu").await;
-            self.press(Key::Escape, &[]);
+            self.press(Key::Escape);
         }
         self.mouse(300.0, y, PointerEventButton::Left, 2);
         self.until("a double click opens a folder", || {
@@ -252,6 +255,9 @@ impl SelfTest {
         assert_eq!(page.get_filter(), "");
         self.open("empty-folder/").await;
         self.shot("files-empty").await;
+        self.tab(3).await;
+        // A click on a row, or below the last one, returns the keyboard to the list.
+        self.mouse(300.0, 600.0, PointerEventButton::Left, 1);
         self.open("many/").await;
         assert_eq!(page.get_items(), "250 items");
         page.invoke_next_page();
@@ -343,6 +349,7 @@ impl SelfTest {
         self.until("the objects are being counted", || page.get_has_job())
             .await;
         self.shot("files-counting").await;
+        self.check_names("the Files page during a job");
         page.invoke_cancel_job();
         self.until("the counting was stopped", || !page.get_has_job())
             .await;
@@ -351,7 +358,7 @@ impl SelfTest {
         self.app
             .change_settings(|settings| settings.confirm_deletes = false);
         self.select("damaged.png").await;
-        self.press(Key::Delete, &[]);
+        self.press(Key::Delete);
         self.until("nothing is asked if the settings say so", || {
             self.server.object("releases/1.7.5/damaged.png").is_none()
                 && !page.get_loading()

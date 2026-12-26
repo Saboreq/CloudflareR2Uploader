@@ -1,47 +1,51 @@
 //! Example objects for trying the app by hand.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 
+use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::{FakeR2, store::Object};
 
+/// The contents of all large objects, so that they need memory only once.
+static LARGE: LazyLock<Bytes> = LazyLock::new(|| vec![7; 15 << 20].into());
+
 pub fn fill(server: &FakeR2) {
     fill_release(server);
-    let put = |key: &str, kind: &str, data: Vec<u8>| {
+    let put = |key: &str, kind: &str, data: Bytes| {
         let headers = BTreeMap::from([
             ("content-type".to_owned(), kind.to_owned()),
             ("cache-control".to_owned(), "max-age=3600".to_owned()),
             ("x-amz-meta-source".to_owned(), "fake-r2".to_owned()),
         ]);
-        server.put_object(key, Object::new(data.into(), headers));
+        server.put_object(key, Object::new(data, headers));
     };
     put(
         "readme.md",
         "text/markdown",
-        b"# Example\n\nA *fake* bucket.\n".to_vec(),
+        b"# Example\n\nA *fake* bucket.\n".to_vec().into(),
     );
     put(
         "data/config.json",
         "application/json",
-        br#"{"name":"example","list":[1,2,3]}"#.to_vec(),
+        br#"{"name":"example","list":[1,2,3]}"#.to_vec().into(),
     );
     put(
         "data/table.csv",
         "text/csv",
-        b"name,size\none,1\ntwo,2\n".to_vec(),
+        b"name,size\none,1\ntwo,2\n".to_vec().into(),
     );
     put(
         "data/feed.xml",
         "application/xml",
-        b"<feed><entry>one</entry></feed>".to_vec(),
+        b"<feed><entry>one</entry></feed>".to_vec().into(),
     );
     put(
         "site/index.html",
         "text/html",
-        b"<script>alert('must never run')</script>".to_vec(),
+        b"<script>alert('must never run')</script>".to_vec().into(),
     );
-    put("photos/red.bmp", "image/bmp", bitmap(320, 200));
+    put("photos/red.bmp", "image/bmp", bitmap(320, 200).into());
     for name in [
         "zażółć-gęślą-jaźń.txt",
         "отчёт-2026.txt",
@@ -52,20 +56,20 @@ pub fn fill(server: &FakeR2) {
         put(
             &format!("names/{name}"),
             "text/plain; charset=utf-8",
-            name.as_bytes().to_vec(),
+            name.as_bytes().to_vec().into(),
         );
     }
     put(
         "builds/app-1.7.5-win-x64.zip",
         "application/zip",
-        vec![7; 12 * 1024 * 1024],
+        LARGE.slice(..12 << 20),
     );
-    put("empty-folder/", "application/x-directory", Vec::new());
+    put("empty-folder/", "application/x-directory", Bytes::new());
     for index in 0..600 {
         put(
             &format!("many/file-{index:04}.log"),
             "text/plain",
-            format!("line {index}\n").into_bytes(),
+            format!("line {index}\n").into_bytes().into(),
         );
     }
 }
@@ -74,7 +78,7 @@ pub fn fill(server: &FakeR2) {
 fn fill_release(server: &FakeR2) {
     let start: DateTime<Utc> = DateTime::from_timestamp(1_785_789_600, 0).unwrap_or_default();
     let mut minutes = 0;
-    let mut put = |name: &str, kind: &str, data: Vec<u8>| {
+    let mut put = |name: &str, kind: &str, data: Bytes| {
         let headers = BTreeMap::from([
             ("content-type".to_owned(), kind.to_owned()),
             (
@@ -84,53 +88,57 @@ fn fill_release(server: &FakeR2) {
             ("x-amz-meta-release".to_owned(), "1.7.5".to_owned()),
             ("x-amz-meta-channel".to_owned(), "stable".to_owned()),
         ]);
-        let mut object = Object::new(data.into(), headers);
+        let mut object = Object::new(data, headers);
         minutes += 97;
         object.modified = start - TimeDelta::minutes(minutes);
         server.put_object(&format!("releases/1.7.5/{name}"), object);
     };
     let binary = "application/octet-stream";
-    let megabytes = |number: usize| vec![7; number * 1024 * 1024 + 300_000];
+    let megabytes = |number: usize| LARGE.slice(..number * 1024 * 1024 + 300_000);
     for name in ["linux", "macos", "symbols", "windows"] {
-        put(&format!("{name}/setup.bin"), binary, vec![1; 900_000]);
+        put(
+            &format!("{name}/setup.bin"),
+            binary,
+            vec![1; 900_000].into(),
+        );
         put(
             &format!("{name}/notes.txt"),
             "text/plain",
-            b"Notes\n".to_vec(),
+            b"Notes\n".to_vec().into(),
         );
     }
     put("app-1.7.5-linux-x86_64.AppImage", binary, megabytes(13));
     put("app-1.7.5-macos-arm64.dmg", binary, megabytes(12));
     put("app-1.7.5-win-x64.zip", "application/zip", megabytes(14));
-    put("app-1.7.5-win-x64.zip.sig", binary, vec![9; 566]);
+    put("app-1.7.5-win-x64.zip.sig", binary, vec![9; 566].into());
     put(
         "checksums.sha256",
         "text/plain",
         "0d9c1a7be2  app-1.7.5-win-x64.zip\n".repeat(30).into(),
     );
-    put("installer-banner.png", "image/png", png(1600, 500));
-    put("launcher-icon.png", "image/png", png(512, 512));
+    put("installer-banner.png", "image/png", png(1600, 500).into());
+    put("launcher-icon.png", "image/png", png(512, 512).into());
     put(
         "manifest.json",
         "application/json",
-        br#"{"version":"1.7.5","channel":"stable","files":[{"name":"app-1.7.5-win-x64.zip","size":148,"signed":true},{"name":"app-1.7.5-macos-arm64.dmg","size":121,"signed":true}],"notes":"release-notes.md"}"#.to_vec(),
+        br#"{"version":"1.7.5","channel":"stable","files":[{"name":"app-1.7.5-win-x64.zip","size":148,"signed":true},{"name":"app-1.7.5-macos-arm64.dmg","size":121,"signed":true}],"notes":"release-notes.md"}"#.to_vec().into(),
     );
     put("preview-clip.mp4", "video/mp4", megabytes(4));
     put(
         "release-notes.md",
         "text/markdown",
-        b"# 1.7.5\n\n- Uploads continue after a restart\n- The file list is faster\n- Fixes a crash when a folder is removed during an upload\n\n## Known problems\n\nNone.\n".to_vec(),
+        b"# 1.7.5\n\n- Uploads continue after a restart\n- The file list is faster\n- Fixes a crash when a folder is removed during an upload\n\n## Known problems\n\nNone.\n".to_vec().into(),
     );
-    put("user-guide.pdf", "application/pdf", pdf(3));
+    put("user-guide.pdf", "application/pdf", pdf(3).into());
     put(
         "damaged.png",
         "image/png",
-        b"this is not a picture".to_vec(),
+        b"this is not a picture".to_vec().into(),
     );
     put(
         "a very long file name that somebody typed to describe everything in it, final version 12.7.391.tar.gz",
         "application/gzip",
-        vec![7; 2_700_000],
+        LARGE.slice(..2_700_000),
     );
     for name in [
         "przewodnik-użytkownika.txt",
@@ -138,7 +146,11 @@ fn fill_release(server: &FakeR2) {
         "用户指南-最终版本.txt",
         "دليل المستخدم.txt",
     ] {
-        put(name, "text/plain; charset=utf-8", name.as_bytes().to_vec());
+        put(
+            name,
+            "text/plain; charset=utf-8",
+            name.as_bytes().to_vec().into(),
+        );
     }
 }
 

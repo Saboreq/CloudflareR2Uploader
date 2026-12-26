@@ -49,8 +49,10 @@ fn main() {
         return;
     }
     if let Err(error) = run() {
-        // Only seen when started from a console. Everything later goes to the log.
-        eprintln!("Cloudflare R2 Uploader could not start: {error}");
+        uploader_platform::dialogs::show_error(
+            "Cloudflare R2 Uploader",
+            &format!("The app could not start.\n\n{error}"),
+        );
         std::process::exit(1);
     }
 }

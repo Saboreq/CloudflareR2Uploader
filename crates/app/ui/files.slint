@@ -1185,9 +1185,17 @@ export component FilesPage inherits Rectangle {
                         }
                     }
 
+                    // An empty list has no row that could show the focus.
+                    if keys.has-focus && Files.rows.length == 0: Rectangle {
+                        border-width: 1px;
+                        border-color: Theme.accent-text;
+                    }
+
                     if Files.notice-title != "" && !Files.loading: Rectangle {
-                        y: Files.grid ? 0px : 31px;
-                        height: parent.height - self.y;
+                        x: 1px;
+                        y: Files.grid ? 1px : 31px;
+                        width: parent.width - 2px;
+                        height: parent.height - self.y - 1px;
                         background: Theme.background;
 
                         Notice {

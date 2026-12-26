@@ -133,19 +133,20 @@ impl App {
         }
     }
 
-    async fn show_failure(self: &Rc<Self>, title: &str, error: &Error) {
+    /// Tells what went wrong. If the window is closed, it waits there.
+    fn show_failure(self: &Rc<Self>, title: &str, error: &Error) {
         let mut dialog = Dialog::error(error);
         dialog.data.title = title.into();
         dialog.data.message = error.explain().to_string().into();
         self.log.warning("Files.Operation", &error.to_string());
-        self.ask(dialog).await;
+        self.tell(dialog);
     }
 
-    async fn show_failures(self: &Rc<Self>, title: &str, message: String, failures: &[Failure]) {
+    fn show_failures(self: &Rc<Self>, title: &str, message: String, failures: &[Failure]) {
         let mut dialog = Dialog::message(title, message);
         dialog.data.is_error = true;
         dialog.data.details = failure_lines(failures).into();
-        self.ask(dialog).await;
+        self.tell(dialog);
     }
 
     /// Loads the list again, unless the user went to another bucket.
@@ -191,8 +192,7 @@ impl App {
                 Ok(true) => taken = Some(text.clone()),
                 Err(Error::Cancelled) => return None,
                 Err(error) => {
-                    self.show_failure("The name could not be checked", &error)
-                        .await;
+                    self.show_failure("The name could not be checked", &error);
                     return None;
                 }
             }
@@ -244,8 +244,7 @@ impl App {
                 }
                 Err(Error::Cancelled) => app.reload_after(generation, None),
                 Err(error) => {
-                    app.show_failure("The folder could not be created", &error)
-                        .await;
+                    app.show_failure("The folder could not be created", &error);
                 }
             }
         });
@@ -396,10 +395,8 @@ impl App {
                     "The move was stopped"
                 };
                 let message = "No object was lost, but some may now be in both places.";
-                self.ask(
-                    Dialog::message(title, message).subject(format!("{}\n{target}", item.key)),
-                )
-                .await;
+                let places = format!("{}\n{target}", item.key);
+                self.tell(Dialog::message(title, message).subject(places));
             }
             Err(error) => {
                 let title = if is_rename {
@@ -407,7 +404,7 @@ impl App {
                 } else {
                     "The move could not be completed"
                 };
-                self.show_failure(title, &error).await;
+                self.show_failure(title, &error);
             }
         }
     }
@@ -428,7 +425,7 @@ impl App {
             let plan = app.plan(&connection, &selection).await;
             let Some(plan) = plan else { return };
             if plan.entries.is_empty() {
-                app.show_success("There was nothing left to delete");
+                app.show_info("There was nothing left to delete");
                 app.reload_after(generation, None);
                 return;
             }
@@ -450,8 +447,7 @@ impl App {
             let result = match result {
                 Ok(result) => result,
                 Err(error) => {
-                    app.show_failure("The delete could not be completed", &error)
-                        .await;
+                    app.show_failure("The delete could not be completed", &error);
                     return;
                 }
             };
@@ -473,10 +469,9 @@ impl App {
                     "Some objects could not be deleted",
                     message,
                     &result.failures,
-                )
-                .await;
+                );
             } else if result.cancelled {
-                app.show_success(format!("Stopped. {deleted}."));
+                app.show_info(format!("Stopped. {deleted}."));
             } else {
                 app.show_success(deleted);
             }
@@ -498,8 +493,7 @@ impl App {
             _ if is_cancelled => None,
             Ok(plan) => Some(plan),
             Err(error) => {
-                self.show_failure("The selection could not be read", &error)
-                    .await;
+                self.show_failure("The selection could not be read", &error);
                 None
             }
         }
@@ -599,10 +593,9 @@ impl App {
             Ok(()) => {
                 self.show_success(format!("1 object downloaded · {}", format::size(item.size)))
             }
-            Err(Error::Cancelled) => self.show_success("The download was stopped"),
+            Err(Error::Cancelled) => self.show_info("The download was stopped"),
             Err(error) => {
-                self.show_failure("The download could not be completed", &error)
-                    .await;
+                self.show_failure("The download could not be completed", &error);
             }
         }
     }
@@ -620,7 +613,7 @@ impl App {
             return;
         };
         if plan.entries.is_empty() {
-            self.show_success("There was nothing left to download");
+            self.show_info("There was nothing left to download");
             return;
         }
         let Some(job) = self.begin_job("Downloading…") else {
@@ -681,10 +674,9 @@ impl App {
                 "Some objects could not be downloaded",
                 message,
                 &result.failures,
-            )
-            .await;
+            );
         } else if result.cancelled {
-            self.show_success(format!("Stopped. {}", download_summary(&result)));
+            self.show_info(format!("Stopped. {}", download_summary(&result)));
         } else {
             self.show_success(download_summary(&result));
         }
@@ -828,8 +820,7 @@ impl App {
             let link = match link {
                 Ok(link) => link,
                 Err(error) => {
-                    app.show_failure("The temporary link could not be created", &error)
-                        .await;
+                    app.show_failure("The temporary link could not be created", &error);
                     return;
                 }
             };

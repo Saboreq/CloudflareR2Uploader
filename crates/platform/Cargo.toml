@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 description = "Windows features used by Cloudflare R2 Uploader."
 
+[features]
+# Only for the separate test program.
+test-build = ["windows/Win32_System_ProcessStatus"]
+
 [dependencies]
 chrono.workspace = true
 uploader-core.workspace = true

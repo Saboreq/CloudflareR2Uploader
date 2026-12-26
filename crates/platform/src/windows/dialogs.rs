@@ -14,9 +14,23 @@ use windows::{
             FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog,
             IFileOpenDialog, IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
         },
+        UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
     },
     core::{HSTRING, Interface, Result},
 };
+
+/// A plain message box, for errors before the app has a window of its own.
+pub fn show_error(title: &str, text: &str) {
+    // SAFETY: both strings outlive the call.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            &HSTRING::from(title),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
 
 struct Com;
 

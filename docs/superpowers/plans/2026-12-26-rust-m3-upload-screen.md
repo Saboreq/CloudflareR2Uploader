@@ -29,9 +29,20 @@
 - The window is destroyed when it is hidden, and created again from the same state. Questions stay open in between.
 - "Cancel all" and exiting ask about uploaded parts only if a large file is being uploaded.
 - An answer about an existing object can be used for all other files of the same run. Closing the question stops the queue.
-- Changes to the destination on this page last until the app ends or another bucket is chosen, as before.
+- Changes to the destination on this page last until the app ends or the settings are saved, as before.
+- Choosing another bucket while files are uploaded does not redirect them. Files added for the other bucket wait, say so, and start with the next upload. Without a running upload, all queued files go where the page says.
+- "If the name exists" can be changed during an upload and applies to the files that follow.
+- If the settings could not be read when the app started, they are read again before anything is saved.
 - Names that contain Arabic or Hebrew are not split for shortening, but they keep the extension on the right, as in File Explorer.
 - The total speed is that of the current file, not an average that includes waiting.
+
+## What to test by hand
+
+1. Upload files and folders by dropping them and with both buttons; pause, resume, cancel with and without keeping parts, retry.
+2. Close the window during an upload and open it again from the tray. Exit during an upload of a large file.
+3. Dark and light, and File Explorer names in several scripts.
+4. Keyboard only: Tab, Enter, Space, Escape in dialogs. Narrator reads the names of buttons and rows.
+5. Private memory with the window open and in the tray.
 
 ## Not finished
 

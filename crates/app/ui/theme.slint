@@ -32,7 +32,8 @@ export global Theme {
     out property <color> shadow: dark ? #000000A0 : #14151C30;
     out property <color> scrim: dark ? #04050AB0 : #14151C66;
 
-    out property <string> mono: "Consolas";
+    // For keys and other technical text. Set by Rust, because it may not be installed.
+    in property <string> mono: "Inter";
     out property <length> control: 28px;
     out property <length> input-height: 30px;
 }
