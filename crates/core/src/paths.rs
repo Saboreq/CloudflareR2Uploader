@@ -88,10 +88,16 @@ pub fn files_below(directory: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
             for entry in fs::read_dir(&current)? {
                 let entry = entry?;
                 let kind = entry.file_type()?;
+                let path = entry.path();
                 if kind.is_dir() {
-                    pending.push(entry.path());
-                } else if entry.path().is_file() {
-                    files.push(entry.path());
+                    pending.push(path);
+                    continue;
+                }
+                // A link may lead to a drive that is not connected.
+                match fs::metadata(&path) {
+                    Ok(target) if target.is_file() => files.push(path),
+                    Ok(_) => {}
+                    Err(_) => unreadable.push(path),
                 }
             }
             Ok(())
@@ -155,6 +161,12 @@ mod tests {
         let names: Vec<String> = files.iter().map(|f| relative_path(root, f)).collect();
         assert_eq!(names, ["A.txt", "b/c/deep.txt", "z.txt"]);
         assert!(unreadable.is_empty());
+        #[cfg(unix)]
+        {
+            let broken = root.join("disconnected.txt");
+            std::os::unix::fs::symlink("/not/there", &broken).unwrap();
+            assert_eq!(files_below(root).1, [broken]);
+        }
         assert_eq!(files_below(&root.join("missing")).1.len(), 1);
     }
 }

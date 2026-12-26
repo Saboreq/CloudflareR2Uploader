@@ -330,3 +330,36 @@ async fn a_renamed_file_does_not_take_the_name_of_a_folder() {
         ["report", "report (1)/a.txt", "report (2)"]
     );
 }
+
+/// An order to overwrite covers only the files the user could know about.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_appears_during_the_download_is_not_overwritten() {
+    let f = Fixture::new().await;
+    f.server.put("d/new.txt", "from the bucket");
+    f.server.put("d/old.txt", "from the bucket");
+    f.file("out/d/old.txt", b"mine");
+    let slow = Fault::Delay { milliseconds: 500 };
+    f.server.set_rules([Rule::new("GetObject", slow)]);
+    let selection = [folder("d/")];
+    let path = f.path("out/d/new.txt");
+    let appear = async {
+        while f.server.count("GetObject") < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        fs::write(&path, b"somebody else's").unwrap();
+    };
+    let download = f.download_with(&selection, Existing::Overwrite);
+    let (result, ()) = tokio::join!(download, appear);
+    assert_eq!((result.count, result.failures.len()), (1, 1));
+    assert_eq!(result.failures[0].key, "d/new.txt");
+    assert!(result.failures[0].message.contains("unexpected local file"));
+    assert_eq!(
+        fs::read(f.path("out/d/new.txt")).unwrap(),
+        b"somebody else's"
+    );
+    assert_eq!(
+        fs::read(f.path("out/d/old.txt")).unwrap(),
+        b"from the bucket"
+    );
+    assert_eq!(f.names("out/d"), ["new.txt", "old.txt"]);
+}

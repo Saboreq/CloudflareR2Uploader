@@ -695,3 +695,87 @@ async fn a_lost_answer_at_the_very_end_is_recovered() {
     u.run().await;
     assert_eq!(u.status(id), Status::Failed);
 }
+
+/// Uploads a file while somebody else creates an object with the same name after the first check.
+async fn name_taken_late(
+    size: usize,
+    policy: OverwriteBehavior,
+    decision: Decision,
+) -> (Uploads, u64) {
+    let mut u = uploads().await;
+    u.fixture.settings.overwrite_behavior = policy.stored();
+    u.decision = decision;
+    let id = u.add("a.bin", &pattern(size));
+    let sending = if size > 8 * MIB {
+        "UploadPart"
+    } else {
+        "PutObject"
+    };
+    let slow = Fault::Delay { milliseconds: 300 };
+    u.fixture
+        .server
+        .set_rules([Rule::new(sending, slow).times(1)]);
+    assert!(u.start());
+    u.until("it is sent", || u.fixture.server.count(sending) > 0)
+        .await;
+    u.fixture.server.put("a.bin", "someone else's");
+    u.queue.wait_until_idle().await;
+    (u, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_taken_during_the_transfer_is_never_overwritten() {
+    for size in [1000, 9 * MIB] {
+        let (u, id) = name_taken_late(size, OverwriteBehavior::Skip, Decision::CancelAll).await;
+        assert_eq!(u.status(id), Status::Skipped);
+        assert_eq!(
+            u.fixture.server.object("a.bin").unwrap().data,
+            "someone else's"
+        );
+        assert_eq!((u.states(), u.fixture.server.unfinished_uploads()), (0, 0));
+
+        let (u, id) = name_taken_late(size, OverwriteBehavior::Rename, Decision::CancelAll).await;
+        assert_eq!(u.status(id), Status::Completed);
+        assert_eq!(
+            u.fixture.server.object("a.bin").unwrap().data,
+            "someone else's"
+        );
+        assert_eq!(
+            u.fixture.server.object("a (1).bin").unwrap().data.len(),
+            size
+        );
+        assert_eq!((u.states(), u.fixture.server.unfinished_uploads()), (0, 0));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agreeing_to_overwrite_does_not_send_the_parts_again() {
+    let (u, id) = name_taken_late(9 * MIB, OverwriteBehavior::Ask, Decision::Overwrite).await;
+    assert_eq!(u.status(id), Status::Completed);
+    assert_eq!(
+        u.fixture.server.object("a.bin").unwrap().data.len(),
+        9 * MIB
+    );
+    assert_eq!(u.fixture.server.count("UploadPart"), 2);
+    assert_eq!(u.fixture.server.count("CreateMultipartUpload"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_at_the_question_keeps_the_parts() {
+    let (u, id) = name_taken_late(9 * MIB, OverwriteBehavior::Ask, Decision::CancelAll).await;
+    assert_eq!(u.status(id), Status::Cancelled);
+    assert_eq!((u.states(), u.fixture.server.unfinished_uploads()), (1, 1));
+}
+
+/// The condition must not turn our own upload, whose answer was lost, into a conflict.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_is_not_a_conflict() {
+    let u = uploads().await;
+    u.fixture
+        .server
+        .set_rules([Rule::new("PutObject", Fault::LoseAnswer).times(1)]);
+    let id = u.add("a.txt", b"mine");
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.keys(), ["a.txt"]);
+}

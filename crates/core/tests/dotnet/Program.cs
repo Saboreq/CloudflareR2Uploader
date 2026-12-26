@@ -87,8 +87,14 @@ void WriteUploadStates()
         @"C:\data\source.bin", @"C:\Users\Zażółć\Gęślą jaźń.zip", @"D:\ızgara\İstanbul.txt", @"C:\Straße\ŉ ǰ ΐ.txt",
         @"C:\ᾳῃῳ ᾀᾗᾧ.txt", @"C:\отчёт-2026.pdf", @"C:\ǆ ǅ ǆ ﬁ.txt", "\\\\server\\share\\レポート😀.xlsx", @"C:\ſ ƛ ɤ K Å.bin",
     };
-    File.WriteAllLines(InFolder("state-ids.txt"), paths.Select(path =>
-        path + "|" + UploadStateStore.BuildStateId(path, "storage", "assets/Źródło.bin")));
+    // From 248 characters on, the queue uses the extended form.
+    string[] longPaths =
+    {
+        @"C:\" + new string('a', 244), @"C:\" + new string('a', 245), @"\\server\share\" + new string('ż', 300),
+        @"C:\" + string.Concat(Enumerable.Repeat("😀", 123)),
+    };
+    File.WriteAllLines(InFolder("state-ids.txt"), paths.Concat(longPaths).Select(path =>
+        path + "|" + UploadStateStore.BuildStateId(PathUtility.ToExtendedLengthPath(path), "storage", "assets/Źródło.bin")));
 
     MultipartUploadState state = new MultipartUploadState
     {

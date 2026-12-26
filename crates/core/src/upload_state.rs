@@ -80,12 +80,28 @@ pub struct Target<'a> {
     pub key: &'a str,
 }
 
+/// The path as the .NET app writes and hashes it: long ones get the prefix of extended paths. Never show
+/// this to the user.
+pub fn stored_path(file: &Path) -> String {
+    let path = file.to_string_lossy().into_owned();
+    if path.starts_with(r"\\?\") || text::utf16_len(&path) < 248 {
+        return path;
+    }
+    if let Some(share) = path.strip_prefix(r"\\") {
+        return format!(r"\\?\UNC\{share}");
+    }
+    match path.as_bytes() {
+        [_, b':', b'\\' | b'/', ..] => format!(r"\\?\{path}"),
+        _ => path,
+    }
+}
+
 /// The name of the state file. The .NET app must arrive at the same one, or interrupted uploads would
 /// start again.
 pub fn state_id(target: Target) -> String {
     let composite = format!(
         "{}|{}|{}",
-        text::upper_invariant(&target.file.to_string_lossy()),
+        text::upper_invariant(&stored_path(target.file)),
         target.bucket,
         target.key
     );
@@ -102,7 +118,8 @@ pub fn check_resumable(state: &UploadState, target: Target) -> Result<(), String
         return Err("The saved upload state is incomplete.".to_owned());
     }
     let saved_file = state.local_file_path.as_deref().unwrap_or_default();
-    if !text::eq_ignore_case(saved_file, &target.file.to_string_lossy()) {
+    let saved_file = stored_path(Path::new(saved_file));
+    if !text::eq_ignore_case(&saved_file, &stored_path(target.file)) {
         return Err("The saved state refers to a different file.".to_owned());
     }
     if state.bucket_name.as_deref() != Some(target.bucket) {

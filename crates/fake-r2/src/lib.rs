@@ -288,6 +288,7 @@ impl Context<'_> {
             "HeadObject" => self.head(),
             "GetObject" => self.get(),
             "PutObject" => {
+                self.check_absent()?;
                 let object = Object::new(data, self.stored_headers());
                 let etag = self.reported(&object.etag);
                 lock(&self.shared.store)
@@ -334,6 +335,13 @@ impl Context<'_> {
                     })
                     .collect();
                 let id = self.parameter("uploadId").unwrap_or_default();
+                if lock(&self.shared.store).uploads.contains_key(&id)
+                    && let Err(error) = self.check_absent()
+                {
+                    // R2 drops the whole upload in this case.
+                    lock(&self.shared.store).uploads.remove(&id);
+                    return Err(error);
+                }
                 let etag = lock(&self.shared.store)
                     .complete(&id, &list)
                     .map_err(|code| (if code == "NoSuchUpload" { 404 } else { 400 }, code))?;
@@ -458,6 +466,15 @@ impl Context<'_> {
             }
         });
         Either::Right(body)
+    }
+
+    /// Applies `If-None-Match: *`.
+    fn check_absent(&self) -> Result<(), (u16, &'static str)> {
+        let is_taken = lock(&self.shared.store).objects.contains_key(&self.key);
+        if self.header("if-none-match") == Some("*") && is_taken {
+            return Err((412, "PreconditionFailed"));
+        }
+        Ok(())
     }
 
     fn copy_source(&self) -> Result<Object, (u16, &'static str)> {

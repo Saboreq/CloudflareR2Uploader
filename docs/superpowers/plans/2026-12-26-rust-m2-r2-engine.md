@@ -18,3 +18,6 @@ Choices:
 - If the answer to the last step of a large upload is lost, the object counts only if its ETag follows from the uploaded parts.
 
 Review: six findings fixed, each with a test. The most serious: a partial file could take the name of another object in the same download.
+- "Cancel all" at the question about an existing object stops the whole queue, because that is what the button says. 1.x cancelled only that file. Parts that were uploaded are kept.
+- Without the user's consent to overwrite, `PutObject` and `CompleteMultipartUpload` carry `If-None-Match: *`, which R2 supports for both. After a 412 the policy is applied again. A failed condition on `CompleteMultipartUpload` drops all parts on R2's side, so the engine looks once more right before it, and the parts survive in nearly every case.
+- Known limit: moving and renaming inside the bucket checks the name first and then copies without a condition.

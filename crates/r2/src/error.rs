@@ -336,7 +336,15 @@ pub(crate) fn from_transport(text: String) -> Error {
     let lower = text.to_lowercase();
     if lower.contains("dns error") || lower.contains("failed to lookup") {
         Error::Dns(text)
-    } else if lower.contains("certificate") || lower.contains("handshake") {
+    } else if [
+        "certificate",
+        "fatal alert",
+        "peer is incompatible",
+        "peer misbehaved",
+    ]
+    .iter()
+    .any(|problem| lower.contains(problem))
+    {
         Error::Tls(text)
     } else if lower.contains("timed out") || lower.contains("timeout") {
         Error::Timeout(text)
@@ -397,6 +405,16 @@ mod tests {
             !from_transport("invalid peer certificate: UnknownIssuer".to_owned()).is_transient()
         );
         assert!(from_transport("dns error: no such host".to_owned()).is_transient());
+        let refused = "received fatal alert: HandshakeFailure";
+        assert!(!from_transport(refused.to_owned()).is_transient());
+        for dropped in [
+            "client error (Connect): tls handshake eof",
+            "Connection reset by peer during handshake",
+        ] {
+            let error = from_transport(dropped.to_owned());
+            assert!(matches!(error, Error::Network(_)), "{error:?}");
+            assert!(error.is_transient());
+        }
     }
 
     #[test]

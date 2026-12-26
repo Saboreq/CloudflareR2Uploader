@@ -7,7 +7,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -33,6 +33,8 @@ use crate::{
     retry::retry,
 };
 
+/// How often a key may turn out to be taken during one upload.
+const MAX_ROUNDS: u32 = 5;
 const MAX_RENAMES: u32 = 999;
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -190,56 +192,124 @@ impl Uploader {
         mut control: Control,
         report: Report,
     ) -> Result<Outcome> {
-        let cancelled = Outcome::Cancelled { parts_kept: false };
         object_key::validate(key).map_err(Error::Invalid)?;
         file.check_unchanged()?;
-        let key = loop {
+        let mut rounds = 0;
+        // The large upload that found its key taken. Its parts are complete.
+        let mut taken: Option<String> = None;
+        let (key, etag) = loop {
             if control.wait_while_paused().await.is_err() {
-                return Ok(cancelled);
+                return Ok(self.cancelled(file, taken, &control).await);
             }
-            let key = match self.resolve_conflict(file, key, &control.cancel).await {
-                Ok(Destination::Key(key)) => key,
-                Ok(Destination::Skip) => return Ok(Outcome::Skipped),
+            let (key, must_be_new) = match self.resolve_conflict(file, key, &control.cancel).await {
+                Ok(Destination::Key { key, must_be_new }) => (key, must_be_new),
+                Ok(Destination::Skip) => {
+                    if let Some(taken) = taken {
+                        self.discard(file, &taken).await;
+                    }
+                    return Ok(Outcome::Skipped);
+                }
                 Ok(Destination::CancelAll) => return Ok(Outcome::CancelledAll),
-                Err(Error::Cancelled) => return Ok(cancelled),
+                Err(Error::Cancelled) => return Ok(self.cancelled(file, taken, &control).await),
                 Err(error) => return Err(error),
             };
             // After a pause, the answer about the destination may be out of date.
-            if !control.is_paused() {
-                break key;
+            if control.is_paused() {
+                continue;
             }
-        };
-        report(Event::Key(key.clone()));
-        report(Event::Uploading);
-
-        let content_type = mime::content_type(&key_or_file_name(&key, file));
-        let etag = if file.size >= self.options.multipart_threshold {
-            let upload = Multipart {
-                uploader: self,
-                file,
-                key: &key,
-                content_type,
-                control: control.clone(),
-                report: report.clone(),
-            };
-            match upload.run().await? {
-                MultipartEnd::Completed(etag) => etag,
-                MultipartEnd::Cancelled { parts_kept } => {
-                    return Ok(Outcome::Cancelled { parts_kept });
-                }
+            if let Some(taken) = taken.take_if(|taken| *taken != key) {
+                self.discard(file, &taken).await;
             }
-        } else {
+            report(Event::Key(key.clone()));
+            report(Event::Uploading);
             match self
-                .put(file, &key, content_type, &control.cancel, &report)
-                .await
+                .send(file, &key, must_be_new, &control, &report)
+                .await?
             {
-                Err(Error::Cancelled) => return Ok(cancelled),
-                result => result?,
+                Sent::Done(etag) => break (key, etag),
+                Sent::Cancelled { parts_kept } => return Ok(Outcome::Cancelled { parts_kept }),
+                Sent::Taken => taken = Some(key),
+            }
+            rounds += 1;
+            if rounds == MAX_ROUNDS {
+                return Err(Error::invalid(
+                    "Other programs keep creating an object with this name.",
+                ));
             }
         };
 
         report(Event::Verifying);
         self.verify(file, &key, &etag, &control.cancel).await
+    }
+
+    async fn send(
+        &self,
+        file: &LocalFile,
+        key: &str,
+        must_be_new: bool,
+        control: &Control,
+        report: &Report,
+    ) -> Result<Sent> {
+        if file.size >= self.options.multipart_threshold {
+            let upload = Multipart {
+                uploader: self,
+                file,
+                key,
+                must_be_new,
+                content_type: mime::content_type(&key_or_file_name(key, file)),
+                control: control.clone(),
+                report: report.clone(),
+            };
+            return upload.run().await;
+        }
+        let attempts = AtomicU32::new(0);
+        let put = self.put(file, key, must_be_new, control, report, &attempts);
+        match put.await {
+            Ok(etag) => Ok(Sent::Done(etag)),
+            Err(Error::Cancelled) => Ok(Sent::Cancelled { parts_kept: false }),
+            Err(error) if error.status() == 412 => {
+                // An earlier attempt may have worked although its answer was lost.
+                if attempts.load(Ordering::Relaxed) > 1
+                    && let Some(stored) = self.head(key, &control.cancel).await?
+                    && stored.etag == md5_of(file.path.clone()).await?
+                {
+                    return Ok(Sent::Done(stored.etag));
+                }
+                Ok(Sent::Taken)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Ends an upload that is cancelled while its key is taken.
+    async fn cancelled(
+        &self,
+        file: &LocalFile,
+        taken: Option<String>,
+        control: &Control,
+    ) -> Outcome {
+        let parts_kept = control.keep_parts.load(Ordering::Relaxed);
+        match taken {
+            Some(key) if !parts_kept => self.discard(file, &key).await,
+            Some(_) => return Outcome::Cancelled { parts_kept },
+            None => {}
+        }
+        Outcome::Cancelled { parts_kept: false }
+    }
+
+    /// Removes the saved parts of a large file that will not be continued under this key.
+    async fn discard(&self, file: &LocalFile, key: &str) {
+        let connection = &self.connection;
+        let id = upload_state::state_id(Target {
+            file: &file.path,
+            bucket: connection.bucket(),
+            key,
+        });
+        if let Some(state) = self.states.load(&id, &connection.log) {
+            let upload_id = state.upload_id.unwrap_or_default();
+            connection.abort_multipart(key, &upload_id).await;
+            self.states.delete(&id);
+        }
     }
 
     async fn head(&self, key: &str, cancel: &CancellationToken) -> Result<Option<Existing>> {
@@ -269,10 +339,10 @@ impl Uploader {
         cancel: &CancellationToken,
     ) -> Result<Destination> {
         if self.options.overwrite == OverwriteBehavior::Overwrite {
-            return Ok(Destination::Key(key.to_owned()));
+            return Ok(Destination::overwrite(key));
         }
         let Some(existing) = self.head(key, cancel).await? else {
-            return Ok(Destination::Key(key.to_owned()));
+            return Ok(Destination::new(key.to_owned()));
         };
         let decision = match self.options.overwrite {
             OverwriteBehavior::Overwrite => Decision::Overwrite,
@@ -292,14 +362,14 @@ impl Uploader {
             }
         };
         match decision {
-            Decision::Overwrite => Ok(Destination::Key(key.to_owned())),
+            Decision::Overwrite => Ok(Destination::overwrite(key)),
             Decision::Skip => Ok(Destination::Skip),
             Decision::CancelAll => Ok(Destination::CancelAll),
             Decision::Rename => {
                 for index in 1..=MAX_RENAMES {
                     let candidate = object_key::with_duplicate_suffix(key, index);
                     if self.head(&candidate, cancel).await?.is_none() {
-                        return Ok(Destination::Key(candidate));
+                        return Ok(Destination::new(candidate));
                     }
                 }
                 Err(Error::invalid(format!(
@@ -314,19 +384,22 @@ impl Uploader {
         &self,
         file: &LocalFile,
         key: &str,
-        content_type: &str,
-        cancel: &CancellationToken,
+        must_be_new: bool,
+        control: &Control,
         report: &Report,
+        attempts: &AtomicU32,
     ) -> Result<String> {
+        let content_type = mime::content_type(&key_or_file_name(key, file));
         let connection = &self.connection;
         let tracker = Arc::new(Tracker::new(report.clone(), 0, 0, 0));
         let etag = retry(
             "PutObject",
             connection.attempts,
             &connection.log,
-            cancel,
+            &control.cancel,
             || report(Event::Retry),
             async || {
+                attempts.fetch_add(1, Ordering::Relaxed);
                 let source = open_checked(file).await?;
                 let errors = ReadError::default();
                 let progress = tracker.clone();
@@ -340,6 +413,7 @@ impl Uploader {
                     .key(key)
                     .content_type(content_type)
                     .content_length(file.size as i64)
+                    .set_if_none_match(must_be_new.then(|| "*".to_owned()))
                     .body(body)
                     .customize()
                     .disable_payload_signing()
@@ -409,6 +483,28 @@ impl Uploader {
     }
 }
 
+async fn md5_of(path: PathBuf) -> Result<String> {
+    let hash = tokio::task::spawn_blocking(move || {
+        let mut file = std::fs::File::open(path)?;
+        let mut hash = Md5::new();
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            match std::io::Read::read(&mut file, &mut buffer)? {
+                0 => return Ok(hex(&hash.finalize())),
+                read => hash.update(&buffer[..read]),
+            }
+        }
+    });
+    match hash.await {
+        Ok(result) => result.map_err(|error: std::io::Error| error.into()),
+        Err(_) => Err(Error::Cancelled),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The ETag of an object made from these parts: the MD5 of their MD5s, and their number.
 fn combined_etag(parts: &[CompletedPart]) -> Option<String> {
     let mut digest = Md5::new();
@@ -421,12 +517,7 @@ fn combined_etag(parts: &[CompletedPart]) -> Option<String> {
             digest.update([u8::from_str_radix(&etag[index..index + 2], 16).ok()?]);
         }
     }
-    let hash: String = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Some(format!("{hash}-{}", parts.len()))
+    Some(format!("{}-{}", hex(&digest.finalize()), parts.len()))
 }
 
 fn unverified(reason: &str) -> Error {
@@ -442,9 +533,29 @@ struct Existing {
 }
 
 enum Destination {
-    Key(String),
+    Key {
+        key: String,
+        /// The user has not agreed to replace an object, so there must not be one.
+        must_be_new: bool,
+    },
     Skip,
     CancelAll,
+}
+
+impl Destination {
+    fn new(key: String) -> Self {
+        Self::Key {
+            key,
+            must_be_new: true,
+        }
+    }
+
+    fn overwrite(key: &str) -> Self {
+        Self::Key {
+            key: key.to_owned(),
+            must_be_new: false,
+        }
+    }
 }
 
 /// The type comes from the file, as before, or from the key if the file has no extension.
@@ -548,15 +659,21 @@ impl Tracker {
     }
 }
 
-enum MultipartEnd {
-    Completed(String),
-    Cancelled { parts_kept: bool },
+enum Sent {
+    /// With the ETag R2 reported.
+    Done(String),
+    Cancelled {
+        parts_kept: bool,
+    },
+    /// Somebody else created the object meanwhile.
+    Taken,
 }
 
 struct Multipart<'a> {
     uploader: &'a Uploader,
     file: &'a LocalFile,
     key: &'a str,
+    must_be_new: bool,
     content_type: &'a str,
     control: Control,
     report: Report,
@@ -567,9 +684,9 @@ impl Multipart<'_> {
         &self.uploader.connection
     }
 
-    async fn run(mut self) -> Result<MultipartEnd> {
+    async fn run(mut self) -> Result<Sent> {
         let state = match self.prepare().await {
-            Err(Error::Cancelled) => return Ok(MultipartEnd::Cancelled { parts_kept: false }),
+            Err(Error::Cancelled) => return Ok(Sent::Cancelled { parts_kept: false }),
             result => result?,
         };
         let part_size = state.part_size as u64;
@@ -593,14 +710,29 @@ impl Multipart<'_> {
             Err(error) => return Err(error),
         }
         self.file.check_unchanged()?;
-        let etag = match self.complete(&state).await {
+        // If the condition fails at the end, R2 drops all parts. Looking first keeps them in nearly every
+        // case, so that the user can still decide to overwrite.
+        if self.must_be_new {
+            match self.uploader.head(self.key, &self.control.cancel).await {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    self.save(&state);
+                    return Ok(Sent::Taken);
+                }
+                Err(Error::Cancelled) => return Ok(self.stop(state).await),
+                Err(error) => return Err(error),
+            }
+        }
+        let result = match self.complete(&state).await {
+            Ok(etag) => Sent::Done(etag),
+            Err(error) if error.status() == 412 => Sent::Taken,
             Err(Error::Cancelled) => return Ok(self.stop(state).await),
-            result => result?,
+            Err(error) => return Err(error),
         };
         if let Some(id) = &state.state_id {
             self.uploader.states.delete(id);
         }
-        Ok(MultipartEnd::Completed(etag))
+        Ok(result)
     }
 
     /// Continues a saved upload if possible, else starts a new one.
@@ -650,7 +782,7 @@ impl Multipart<'_> {
             .await?;
         let state = UploadState {
             state_id: Some(id),
-            local_file_path: Some(self.file.path.to_string_lossy().into_owned()),
+            local_file_path: Some(upload_state::stored_path(&self.file.path)),
             file_size: self.file.size as i64,
             last_write_utc: Some(time::format_utc(self.file.modified)),
             bucket_name: Some(connection.bucket().to_owned()),
@@ -858,6 +990,7 @@ impl Multipart<'_> {
                         .key(self.key)
                         .set_upload_id(state.upload_id.clone())
                         .multipart_upload(parts.clone())
+                        .set_if_none_match(self.must_be_new.then(|| "*".to_owned()))
                         .send()
                         .await?;
                     Ok(bare_etag(response.e_tag()))
@@ -867,7 +1000,7 @@ impl Multipart<'_> {
         match result {
             // R2 may have finished although its answer was lost. Then the object has the ETag that
             // follows from the parts, and nothing else can have it.
-            Err(error) if error.code() == "NoSuchUpload" => {
+            Err(error) if error.code() == "NoSuchUpload" || error.status() == 412 => {
                 let expected = combined_etag(state.parts());
                 let stored = self.uploader.head(self.key, &self.control.cancel).await?;
                 match (expected, stored) {
@@ -880,16 +1013,16 @@ impl Multipart<'_> {
     }
 
     /// Ends a cancelled upload: either its parts stay for later, or they are removed from R2.
-    async fn stop(&self, state: UploadState) -> MultipartEnd {
+    async fn stop(&self, state: UploadState) -> Sent {
         if self.control.keep_parts.load(Ordering::Relaxed) && self.save(&state) {
-            return MultipartEnd::Cancelled { parts_kept: true };
+            return Sent::Cancelled { parts_kept: true };
         }
         self.abort(state.upload_id.as_deref().unwrap_or_default())
             .await;
         if let Some(id) = &state.state_id {
             self.uploader.states.delete(id);
         }
-        MultipartEnd::Cancelled { parts_kept: false }
+        Sent::Cancelled { parts_kept: false }
     }
 
     fn save(&self, state: &UploadState) -> bool {

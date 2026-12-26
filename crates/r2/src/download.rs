@@ -145,6 +145,8 @@ fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
 /// Shared by the workers of one download.
 struct Job {
     connection: Connection,
+    /// For each entry of `plan`: whether a file was there when the download began.
+    existed: Vec<bool>,
     plan: Vec<(Entry, PathBuf)>,
     next: AtomicUsize,
     done: AtomicUsize,
@@ -229,8 +231,12 @@ impl Connection {
             .flat_map(|(_, path)| path.ancestors().take_while(below))
             .map(comparable)
             .collect();
+        let planned: Vec<PathBuf> = files.iter().map(|(_, path)| path.clone()).collect();
+        let is_there = |path: &PathBuf| path.symlink_metadata().is_ok();
+        let existed = blocking(move || Ok(planned.iter().map(is_there).collect())).await;
         let job = Arc::new(Job {
             connection: self.clone(),
+            existed: existed.unwrap_or_default(),
             plan: files,
             next: AtomicUsize::new(0),
             done: AtomicUsize::new(0),
@@ -329,7 +335,8 @@ impl Job {
             let outcome = if self.cancel.is_cancelled() {
                 Err(Error::Cancelled)
             } else {
-                self.save(entry, target).await
+                let existed = self.existed.get(index) == Some(&true);
+                self.save(entry, target, existed).await
             };
             let mut result = self.result.lock().unwrap_or_else(|e| e.into_inner());
             match outcome {
@@ -366,7 +373,9 @@ impl Job {
         }
     }
 
-    async fn save(&self, entry: &Entry, planned: &Path) -> Result<Saved> {
+    /// `existed` tells whether there was a file at `planned` when the download began. A standing order to
+    /// overwrite covers only those files.
+    async fn save(&self, entry: &Entry, planned: &Path, existed: bool) -> Result<Saved> {
         if entry.is_folder_marker() {
             let path = planned.to_owned();
             blocking(move || fs::create_dir_all(path)).await?;
@@ -375,7 +384,7 @@ impl Job {
         let mut target = planned.to_owned();
         let mut overwrite = false;
         if target.symlink_metadata().is_ok() {
-            match self.decide(&target).await? {
+            match self.decide(&target, existed).await? {
                 Existing::Skip | Existing::Ask => return Ok(Saved::Skipped),
                 Existing::Rename => target = self.free_name(planned),
                 Existing::Overwrite => overwrite = true,
@@ -419,7 +428,7 @@ impl Job {
                 }
                 Err(unpublished) => partial = unpublished,
             }
-            match self.decide(&target).await? {
+            match self.decide(&target, false).await? {
                 Existing::Skip | Existing::Ask => return Ok(Saved::Skipped),
                 Existing::Rename => target = self.free_name(planned),
                 Existing::Overwrite => overwrite = true,
@@ -427,10 +436,16 @@ impl Job {
         }
     }
 
-    async fn decide(&self, target: &Path) -> Result<Existing> {
+    async fn decide(&self, target: &Path, existed: bool) -> Result<Existing> {
         let mut policy = self.policy.lock().await;
-        if *policy != Existing::Ask {
-            return Ok(*policy);
+        match *policy {
+            Existing::Ask => {}
+            Existing::Overwrite if !existed => {
+                return Err(Error::invalid(
+                    "An unexpected local file appeared and was not overwritten.",
+                ));
+            }
+            policy => return Ok(policy),
         }
         let answer = tokio::select! {
             () = self.cancel.cancelled() => return Err(Error::Cancelled),
