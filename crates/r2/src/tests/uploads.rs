@@ -342,7 +342,7 @@ async fn one_file_can_be_cancelled_or_removed_while_the_others_go_on() {
         .set_rules([Rule::new("PutObject", slow).times(2)]);
     let ids = ["1", "2", "3", "4"].map(|name| u.add(name, b"x"));
     assert!(u.start());
-    u.until("1 starts", || u.status(ids[0]) == Status::Uploading)
+    u.until("1 is sent", || u.fixture.server.count("PutObject") == 1)
         .await;
     u.queue.cancel(ids[0], false);
     u.queue.cancel(ids[2], false);
@@ -396,7 +396,7 @@ async fn a_paused_queue_can_be_stopped() {
     let first = u.add("1", b"x");
     let second = u.add("2", b"x");
     assert!(u.start());
-    u.until("1 starts", || u.status(first) == Status::Uploading)
+    u.until("1 is sent", || u.fixture.server.count("PutObject") == 1)
         .await;
     u.queue.pause();
     u.until("1 finishes", || u.status(first) == Status::Completed)
