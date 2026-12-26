@@ -1,13 +1,18 @@
 //! Files that are dragged onto the window.
 
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use slint::{
     ComponentHandle,
     winit_030::{EventResult, WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle},
 };
 
-use crate::{MainWindow, Upload, app::on_ui};
+use uploader_platform::drop_target::{DropEvent, register};
+
+use crate::{
+    MainWindow, Upload,
+    app::{App, on_ui},
+};
 
 /// The native handle of the window, if it exists already.
 pub fn handle(window: &MainWindow) -> Option<isize> {
@@ -38,26 +43,43 @@ pub fn accept(window: &MainWindow) {
                 .upgrade()
                 .is_some_and(|window| window.global::<crate::Theme>().get_dark());
             uploader_platform::window::set_dark_title_bar(handle, is_dark);
-            let result = uploader_platform::drop_target::register(
-                handle,
-                move |hovering| {
-                    if let Some(window) = weak.upgrade() {
-                        window.global::<Upload>().set_dragging(hovering);
+            let result = register(handle, move |event| {
+                match event {
+                    DropEvent::Hover(hovering) => {
+                        if let Some(window) = weak.upgrade() {
+                            window.global::<Upload>().set_dragging(hovering);
+                        }
                     }
-                },
-                |paths| {
                     // Runs after the drag source has its answer.
-                    on_ui(move |app| {
-                        app.show_page(crate::Page::Upload);
-                        app.add_paths(paths);
-                    });
-                    true
-                },
-            );
+                    event => on_ui(move |app| app.handle_drop(event)),
+                }
+                true
+            });
             if let Err(error) = result {
                 on_ui(move |app| app.log.error("App.Drop", &error));
             }
         }
         EventResult::Propagate
     });
+}
+
+impl App {
+    fn handle_drop(self: &Rc<Self>, event: DropEvent) {
+        match event {
+            DropEvent::Hover(_) => {}
+            DropEvent::Files(paths) => {
+                self.log
+                    .info("App.Drop", &format!("{} items were dropped.", paths.len()));
+                self.show_page(crate::Page::Upload);
+                self.add_paths(paths);
+            }
+            DropEvent::Unreadable => {
+                self.show_error("The files could not be read. Please drop them again.");
+            }
+            DropEvent::Unusual(text) => {
+                self.log
+                    .info("App.Drop", &format!("Unusual answers of a source: {text}"));
+            }
+        }
+    }
 }

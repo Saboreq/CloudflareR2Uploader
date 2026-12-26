@@ -53,6 +53,10 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
+    #[cfg(feature = "test-build")]
+    if test_build::drag_files() {
+        return Ok(());
+    }
     let setup = Setup::find()?;
     let Some(instance) = SingleInstance::acquire(setup.instance.as_deref()) else {
         SingleInstance::signal(setup.instance.as_deref());

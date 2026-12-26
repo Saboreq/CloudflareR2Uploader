@@ -1,6 +1,8 @@
 pub mod clipboard;
 mod credential_file;
 pub mod dialogs;
+#[cfg(feature = "test-build")]
+pub mod drag_source;
 pub mod drop_target;
 mod folders;
 mod instance;

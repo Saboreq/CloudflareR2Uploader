@@ -31,6 +31,7 @@ use uploader_platform::CredentialFile;
 use crate::{MainWindow, Page, Setup, Shell, Theme, app::App};
 
 mod activity;
+mod drops;
 mod files;
 mod settings;
 mod upload;
@@ -47,6 +48,8 @@ fn argument(name: &str) -> Option<Option<String>> {
     arguments.next()?;
     Some(arguments.next())
 }
+
+pub use drops::drag_files;
 
 pub fn setup() -> Result<Setup, String> {
     let data = std::env::var_os(DATA)
@@ -285,6 +288,9 @@ impl SelfTest {
         self.app.hide_window();
         self.check_memory("in the tray").await;
         self.app.show_window();
+        if wants("drops") && cfg!(windows) {
+            self.real_drops().await;
+        }
         if wants("upload") {
             self.upload_page().await;
         }

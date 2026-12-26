@@ -87,14 +87,29 @@ pub mod dialogs {
     }
 }
 
+#[cfg(feature = "test-build")]
+pub mod drag_source {
+    use std::path::PathBuf;
+
+    pub fn drag(_: &[PathBuf], _: i32, _: i32) -> Result<bool, String> {
+        Err("There is no OLE on this system.".to_owned())
+    }
+}
+
 pub mod drop_target {
     use std::path::PathBuf;
 
-    pub fn register(
-        _: isize,
-        _: impl Fn(bool) + 'static,
-        _: impl Fn(Vec<PathBuf>) -> bool + 'static,
-    ) -> Result<(), String> {
+    // Never made on this system.
+    #[allow(dead_code)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum DropEvent {
+        Hover(bool),
+        Files(Vec<PathBuf>),
+        Unreadable,
+        Unusual(String),
+    }
+
+    pub fn register(_: isize, _: impl Fn(DropEvent) -> bool + 'static) -> Result<(), String> {
         Ok(())
     }
 }

@@ -6,7 +6,7 @@ use super::*;
 use crate::{RowState, Upload, UploadRow};
 
 impl SelfTest {
-    fn rows(&self) -> Vec<UploadRow> {
+    pub fn rows(&self) -> Vec<UploadRow> {
         self.window().global::<Upload>().get_rows().iter().collect()
     }
 
