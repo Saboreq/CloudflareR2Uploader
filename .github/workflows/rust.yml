@@ -1,0 +1,68 @@
+name: Rust
+
+on:
+  push:
+    branches:
+      - claude/gracious-fermat-fg7uy6
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the Rust version from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Let the .NET app write files
+        run: |
+          dotnet build crates/core/tests/dotnet -c Release -o target/dotnet
+          if ($LASTEXITCODE) { throw 'The .NET build failed.' }
+          & target/dotnet/Fixtures.exe protect target/exchange/from-dotnet
+          if ($LASTEXITCODE) { throw 'The .NET app could not write its files.' }
+      - name: Test
+        env:
+          DOTNET_CHECK_DIR: ${{ github.workspace }}/target/exchange
+        run: cargo test --workspace --locked
+      - name: Let the .NET app read the files Rust wrote
+        run: |
+          & target/dotnet/Fixtures.exe verify target/exchange
+          if ($LASTEXITCODE) { throw 'The .NET app rejects a file written by Rust.' }
+          & target/dotnet/Fixtures.exe verify-protected target/exchange/from-rust
+          if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
+      - name: Release build
+        run: cargo build --workspace --release --locked
+      - name: Collect the programs
+        run: |
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item target/release/*.exe package
+          Get-ChildItem package -File | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content package/SHA256SUMS.txt
+          Get-Content package/SHA256SUMS.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: rust-windows
+          path: package
+          if-no-files-found: error

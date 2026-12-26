@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/proof"]
+members = ["crates/core", "crates/platform", "crates/proof"]
 
 [workspace.package]
 version = "2.0.0-rc.1"
@@ -20,6 +20,7 @@ sha2 = "0.10"
 tempfile = "3"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+windows = "0.62"
 zeroize = { version = "1", features = ["derive"] }
 
 [profile.release]
