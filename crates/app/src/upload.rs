@@ -30,7 +30,7 @@ use uploader_r2::{
 };
 
 use crate::{
-    ButtonKind, MainWindow, RowState, Upload, UploadRow,
+    ButtonKind, MainWindow, Page, RowState, Upload, UploadRow,
     app::{App, on_ui},
     dialogs::Dialog,
 };
@@ -64,6 +64,7 @@ pub struct State {
     rows: Rc<VecModel<UploadRow>>,
     destination: RefCell<Destination>,
     is_editing: Cell<bool>,
+    was_running: Cell<bool>,
     /// An answer that was given for all files of the current run.
     answer_for_all: Rc<Cell<Option<Decision>>>,
 }
@@ -109,6 +110,7 @@ impl State {
             rows: Default::default(),
             destination: RefCell::new(settings.into()),
             is_editing: Cell::new(false),
+            was_running: Cell::new(false),
             answer_for_all: Default::default(),
         }
     }
@@ -124,6 +126,7 @@ fn record(item: &Item) -> Record {
     let is_failed = outcome == Outcome::Failed;
     let mut record = Record::new(Action::Upload, outcome, item.key.clone());
     record.bucket = item.bucket.clone();
+    record.profile_id = item.profile.clone();
     record.size = (outcome == Outcome::Success).then_some(item.file.size);
     record.duration_ms = item.elapsed.as_millis().try_into().ok();
     if is_failed {
@@ -165,6 +168,21 @@ pub fn shown_name(name: &str) -> (SharedString, SharedString) {
     }
 }
 
+/// Leaves out the end of `stem`, so that about `fraction` of the whole name remains.
+pub fn shorten(stem: &str, tail: &str, fraction: f32) -> String {
+    let (stem_length, tail_length) = (stem.chars().count(), tail.chars().count());
+    // Letters are not equally wide, so there is some room for error. What is still too long is cut by the
+    // text element.
+    let fits = ((stem_length + tail_length) as f32 * fraction * 0.98) as usize;
+    let kept = fits.saturating_sub(tail_length + 1).min(stem_length);
+    if fraction >= 1.0 || kept == stem_length || kept == 0 {
+        return format!("{stem}{tail}");
+    }
+    let mut start: String = stem.chars().take(kept).collect();
+    start.truncate(start.trim_end().len());
+    format!("{start}…{tail}")
+}
+
 fn is_right_to_left(c: char) -> bool {
     matches!(c as u32, 0x590..=0x8FF | 0x200E..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069
         | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)
@@ -178,14 +196,38 @@ fn count(number: usize, one: &str, many: &str) -> String {
     }
 }
 
-fn row(item: &Item, is_running: bool) -> UploadRow {
+/// What the rows need to know about the queue.
+#[derive(Default)]
+struct Run {
+    is_running: bool,
+    is_paused: bool,
+    /// The bucket files are being uploaded to.
+    profile: Option<String>,
+}
+
+impl Run {
+    fn of(queue: &Queue) -> Self {
+        let profile = queue.running_profile();
+        Self {
+            is_running: profile.is_some(),
+            is_paused: profile.is_some() && queue.is_paused(),
+            profile,
+        }
+    }
+}
+
+fn row(item: &Item, run: &Run) -> UploadRow {
     let status = item.status;
+    let is_waiting = run.profile.as_ref().is_some_and(|id| *id != item.profile);
     let is_moving = matches!(
         status,
         Status::Uploading | Status::Verifying | Status::Paused
     );
     let detail = match status {
         Status::Failed => item.error.clone(),
+        Status::Queued if is_waiting => {
+            format!("for {}, starts with the next upload", item.bucket)
+        }
         Status::Uploading | Status::Paused if item.parts > 1 && item.detail.is_empty() => {
             let part = (item.parts_done + 1).min(item.parts);
             let mut text = format!("part {part}/{}", item.parts);
@@ -206,6 +248,12 @@ fn row(item: &Item, is_running: bool) -> UploadRow {
         _ => item.detail.clone(),
     };
     let is_sending = status == Status::Uploading;
+    // Also while the parts that are being sent finish, so that the button does not turn into its opposite.
+    let is_in_run = run.is_running
+        && matches!(
+            status,
+            Status::Preparing | Status::Uploading | Status::Paused
+        );
     let remaining = item.file.size.saturating_sub(item.done);
     let (stem, tail) = shown_name(item.file_name());
     UploadRow {
@@ -251,8 +299,8 @@ fn row(item: &Item, is_running: bool) -> UploadRow {
             Default::default()
         },
         fraction: item.fraction() as f32,
-        can_pause: is_running && matches!(status, Status::Preparing | Status::Uploading),
-        can_resume: is_running && status == Status::Paused,
+        can_pause: is_in_run && !run.is_paused,
+        can_resume: is_in_run && run.is_paused,
         can_cancel: status.is_active(),
         can_retry: matches!(status, Status::Failed | Status::Cancelled | Status::Skipped),
         can_remove: status == Status::Queued || status.is_finished(),
@@ -369,7 +417,8 @@ impl App {
         self.apply_destination();
     }
 
-    fn apply_destination(&self) {
+    /// Shows the destination, and applies it to files that have not started.
+    pub fn apply_destination(&self) {
         let settings = self.upload_settings();
         let name = self.upload.destination.borrow().name.clone();
         let name = Some(name.trim()).filter(|name| !name.is_empty());
@@ -427,11 +476,13 @@ impl App {
             let is_empty = scan.files.is_empty();
             let added = app.upload.queue.add(scan, &app.upload_settings());
             app.apply_destination();
-            if added.added > 0 {
+            // On this page, the new rows say enough.
+            if added.added > 0 && app.page() != Page::Upload {
                 let files = count(added.added, "file", "files");
                 app.show_success(format!("{files} added to the queue"));
+            } else if added.added > 0 {
             } else if added.duplicates > 0 {
-                app.show_success("Already in the queue");
+                app.show_info("Already in the queue");
             } else if is_empty && unreadable == 0 {
                 app.show_error("There are no files in this folder");
             }
@@ -548,15 +599,36 @@ impl App {
 
     /// Asks only if a large file is being uploaded. Nothing means that the user changed their mind.
     pub async fn ask_keep_parts(self: &Rc<Self>) -> Option<bool> {
-        let rows = self.upload.rows.iter();
-        let items = rows.filter_map(|row| self.upload.queue.item(row.id as ItemId));
-        let large = items
-            .filter(|item| item.status.is_active() && item.parts > 1)
-            .count();
+        let large = self.large_uploads();
         if large == 0 {
             return Some(true);
         }
         self.ask_about_parts("Cancel the uploads?", large).await
+    }
+
+    /// Exiting always asks while files are uploaded, because the queue is not kept.
+    pub async fn ask_before_exit(self: &Rc<Self>) -> Option<bool> {
+        if self.large_uploads() > 0 {
+            return self.ask_keep_parts().await;
+        }
+        let dialog = Dialog::new(
+            "Exit while files are being uploaded?",
+            "The files that are not finished will not be uploaded.",
+        )
+        .buttons(&[
+            ("Go back", ButtonKind::Primary),
+            ("Exit", ButtonKind::Danger),
+        ]);
+        (self.ask(dialog).await?.button == 1).then_some(true)
+    }
+
+    /// How many large files are partly uploaded.
+    fn large_uploads(&self) -> usize {
+        let rows = self.upload.rows.iter();
+        let items = rows.filter_map(|row| self.upload.queue.item(row.id as ItemId));
+        items
+            .filter(|item| item.status.is_active() && item.parts > 1)
+            .count()
     }
 
     async fn ask_about_parts(self: &Rc<Self>, title: &str, files: usize) -> Option<bool> {
@@ -609,16 +681,21 @@ impl App {
     fn refresh_queue(&self) {
         let queue = &self.upload.queue;
         let rows = &self.upload.rows;
-        let is_running = queue.is_running();
+        let run = Run::of(queue);
+        let was_running = self.upload.was_running.replace(run.is_running);
+        if was_running && !run.is_running {
+            // Files that were added for another bucket go where the page says from now on.
+            self.apply_destination();
+        }
         let changes = queue.take_changes();
         let is_reordered = changes.order.is_some();
         if let Some(order) = changes.order {
             let items = order.iter().filter_map(|id| queue.item(*id));
-            rows.set_vec(items.map(|item| row(&item, is_running)).collect::<Vec<_>>());
+            rows.set_vec(items.map(|item| row(&item, &run)).collect::<Vec<_>>());
         } else {
             // Files are uploaded one after another, so there are only a few changes.
             for item in &changes.items {
-                let new = row(item, is_running);
+                let new = row(item, &run);
                 if let Some(index) = rows.iter().position(|row| row.id == new.id)
                     && rows.row_data(index).as_ref() != Some(&new)
                 {
@@ -697,6 +774,7 @@ mod tests {
             technical: String::new(),
             public_url: None,
             bucket: "bucket".to_owned(),
+            profile: "profile".to_owned(),
             elapsed: Duration::from_secs(3),
         }
     }
@@ -720,9 +798,25 @@ mod tests {
     }
 
     #[test]
+    fn long_names_lose_their_middle() {
+        let (stem, tail) = ("a very long name of a file, version", " 1.7.tar.gz");
+        let short = shorten(stem, tail, 0.6);
+        assert_eq!(short, "a very long nam… 1.7.tar.gz");
+        assert_eq!(shorten(stem, tail, 1.0), format!("{stem}{tail}"));
+        // Too narrow even for the end: the text element cuts the name.
+        assert_eq!(shorten(stem, tail, 0.1), format!("{stem}{tail}"));
+        assert_eq!(shorten("报告报告报告", ".txt", 0.8), "报告….txt");
+    }
+
+    #[test]
     fn a_row_offers_only_what_is_possible() {
-        let buttons = |status, running| {
-            let row = row(&item(status), running);
+        let buttons = |status, is_running, is_paused| {
+            let run = Run {
+                is_running,
+                is_paused,
+                profile: None,
+            };
+            let row = row(&item(status), &run);
             let all = [
                 (row.can_pause, "pause"),
                 (row.can_resume, "resume"),
@@ -734,14 +828,16 @@ mod tests {
             let shown = all.iter().filter(|(shown, _)| *shown);
             shown.map(|(_, name)| *name).collect::<Vec<_>>().join(" ")
         };
-        assert_eq!(buttons(Status::Queued, false), "remove");
-        assert_eq!(buttons(Status::Queued, true), "remove");
-        assert_eq!(buttons(Status::Uploading, true), "pause cancel");
-        assert_eq!(buttons(Status::Paused, true), "resume cancel");
-        assert_eq!(buttons(Status::Verifying, true), "cancel");
-        assert_eq!(buttons(Status::Completed, false), "remove");
-        assert_eq!(buttons(Status::Failed, false), "retry remove error");
-        assert_eq!(buttons(Status::Skipped, false), "retry remove");
+        assert_eq!(buttons(Status::Queued, false, false), "remove");
+        assert_eq!(buttons(Status::Queued, true, false), "remove");
+        assert_eq!(buttons(Status::Uploading, true, false), "pause cancel");
+        assert_eq!(buttons(Status::Paused, true, true), "resume cancel");
+        // The queue is paused, but this file still finishes.
+        assert_eq!(buttons(Status::Uploading, true, true), "resume cancel");
+        assert_eq!(buttons(Status::Verifying, true, false), "cancel");
+        assert_eq!(buttons(Status::Completed, false, false), "remove");
+        assert_eq!(buttons(Status::Failed, false, false), "retry remove error");
+        assert_eq!(buttons(Status::Skipped, false, false), "retry remove");
     }
 
     #[test]
@@ -749,23 +845,36 @@ mod tests {
         let mut item = item(Status::Uploading);
         item.bytes_per_second = 5.0 * 1024.0 * 1024.0;
         item.retries = 2;
-        let shown = row(&item, true);
+        let shown = row(&item, &Run::default());
         assert_eq!(shown.detail, "part 4/13, 2 retries");
         assert_eq!(shown.left, "0:15");
         assert!((shown.fraction - 0.25).abs() < 0.001);
 
         item.status = Status::Failed;
         item.error = "The bucket was not found.".to_owned();
-        let shown = row(&item, true);
+        let shown = row(&item, &Run::default());
         assert_eq!(
             (shown.detail.as_str(), shown.speed.as_str()),
             (item.error.as_str(), "")
         );
 
         item.status = Status::Queued;
-        assert_eq!(row(&item, true).detail, item.key);
+        assert_eq!(row(&item, &Run::default()).detail, item.key);
         item.key = "app-1.7.5-win-x64.zip".to_owned();
-        assert_eq!(row(&item, true).detail, "");
+        assert_eq!(row(&item, &Run::default()).detail, "");
+    }
+
+    #[test]
+    fn files_for_another_bucket_say_so() {
+        let run = |profile: &str| Run {
+            is_running: true,
+            is_paused: false,
+            profile: Some(profile.to_owned()),
+        };
+        let item = item(Status::Queued);
+        assert_eq!(row(&item, &run("profile")).detail, item.key);
+        let waiting = row(&item, &run("other"));
+        assert_eq!(waiting.detail, "for bucket, starts with the next upload");
     }
 
     #[test]

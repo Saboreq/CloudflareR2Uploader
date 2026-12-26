@@ -238,6 +238,8 @@ impl App {
             return;
         };
         if state.is_installing.replace(true) {
+            // The question may be waiting in a window that was closed.
+            self.show_window();
             return;
         }
         let app = self.clone();

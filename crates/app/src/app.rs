@@ -23,8 +23,9 @@ use uploader_platform::{CredentialFile, Launch, LoadError};
 use uploader_r2::{client::Connection, error::Error};
 
 use crate::{
-    Layers, MainWindow, Theme as Colors, activity, dialogs, files, notifications, settings, shell,
-    toasts, tray, updates, upload,
+    Layers, MainWindow, Theme as Colors, activity,
+    dialogs::{self, Dialog},
+    files, notifications, settings, shell, toasts, tray, updates, upload,
 };
 
 thread_local! {
@@ -38,6 +39,13 @@ pub fn on_ui(action: impl FnOnce(Rc<App>) + Send + 'static) {
             action(app);
         }
     });
+}
+
+#[derive(PartialEq)]
+enum Reading {
+    UpToDate,
+    Loaded,
+    Unreadable,
 }
 
 /// How long the app waits for uploads to stop before it gives up exiting.
@@ -63,6 +71,8 @@ pub struct App {
     pub tray: tray::State,
     pub notifications: notifications::State,
     exiting: Cell<bool>,
+    /// The self test makes this shorter.
+    pub stop_timeout: Cell<Duration>,
     pub dialogs: dialogs::State,
     pub toasts: toasts::State,
     pub shell: shell::State,
@@ -121,6 +131,7 @@ impl App {
             tray: Default::default(),
             notifications: Default::default(),
             exiting: Cell::new(false),
+            stop_timeout: Cell::new(STOP_TIMEOUT),
             dialogs: Default::default(),
             toasts: Default::default(),
             shell: Default::default(),
@@ -164,26 +175,37 @@ impl App {
         });
     }
 
-    fn report_problems(self: &Rc<Self>, source: &Source) {
-        match source {
-            Source::File | Source::New => {}
-            Source::Damaged => self.show_error(
-                "The settings file was damaged. It was kept as settings.json.invalid, and the \
-                 defaults are used.",
+    fn report_problems(&self, source: &Source) {
+        let settings = match source {
+            Source::File | Source::New => None,
+            Source::Damaged => Some(Dialog::message(
+                "The settings file was damaged",
+                "The app uses its default settings. The damaged file was kept as \
+                 settings.json.invalid in the data folder.",
+            )),
+            Source::Unreadable(error) => {
+                let mut dialog = Dialog::message(
+                    "The settings file could not be read",
+                    "The app uses its default settings for now. Another program may be using the \
+                     file. Restart the app to try again. Your file is not changed until then.",
+                );
+                dialog.data.details = error.into();
+                Some(dialog)
+            }
+        };
+        let credentials = self.credentials_problem.get().map(|problem| match problem {
+            LoadError::Unreadable => Dialog::message(
+                "The saved credentials could not be read",
+                "Another program may be using the file. Restart the app to try again.",
             ),
-            Source::Unreadable(_) => self.show_error(
-                "The settings file could not be read. Changes are not saved until it can be.",
+            LoadError::Undecryptable => Dialog::message(
+                "The saved credentials cannot be used",
+                "They belong to another Windows user or are damaged. Enter them again in Settings.",
             ),
-        }
-        match self.credentials_problem.get() {
-            None => {}
-            Some(LoadError::Unreadable) => self.show_error(
-                "The saved credentials could not be read. Restart the app to try again.",
-            ),
-            Some(LoadError::Undecryptable) => self.show_error(
-                "The saved credentials belong to another Windows user or are damaged. Enter them \
-                 again in Settings.",
-            ),
+        });
+        for mut dialog in settings.into_iter().chain(credentials) {
+            dialog.data.is_error = true;
+            self.tell(dialog);
         }
     }
 
@@ -220,16 +242,13 @@ impl App {
     /// Saves settings that were changed with `change`. Returns false if the file could not be written; the
     /// change then lasts until the app ends.
     pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> bool {
+        // Else the defaults that were used meanwhile would replace the user's settings.
+        let is_readable = self.read_settings_again() != Reading::Unreadable;
         let mut settings = self.settings.borrow_mut();
         change(&mut settings);
         settings.clean();
-        if self.settings_unreadable.get() {
-            // It may be readable by now. If it is, it is newer than what was changed.
-            let still_there = self.store.path().exists();
-            if still_there && fs::read(self.store.path()).is_err() {
-                return false;
-            }
-            self.settings_unreadable.set(false);
+        if !is_readable {
+            return false;
         }
         match self.store.save(&mut settings) {
             Ok(()) => true,
@@ -238,6 +257,20 @@ impl App {
                 false
             }
         }
+    }
+
+    /// Loads the settings now if the file could not be read when the app started.
+    fn read_settings_again(&self) -> Reading {
+        if !self.settings_unreadable.get() {
+            return Reading::UpToDate;
+        }
+        let (settings, source) = self.store.load(&self.log);
+        if matches!(source, Source::Unreadable(_)) {
+            return Reading::Unreadable;
+        }
+        self.settings_unreadable.set(false);
+        *self.settings.borrow_mut() = settings;
+        Reading::Loaded
     }
 
     pub fn credentials(&self, profile_id: &str) -> Option<Credentials> {
@@ -282,7 +315,6 @@ impl App {
     fn connection_changed(self: &Rc<Self>) {
         self.refresh_shell();
         self.check_connection();
-        self.reset_destination();
         self.files_connection_changed();
     }
 
@@ -304,6 +336,17 @@ impl App {
         new: Settings,
         credentials: Vec<(String, Credentials)>,
     ) -> Result<(), String> {
+        if self.read_settings_again() == Reading::Loaded {
+            self.generation.set(self.generation.get() + 1);
+            self.apply_theme();
+            self.reset_destination();
+            self.connection_changed();
+            return Err(
+                "The settings file can be read again. Its contents were loaded; please make \
+                        your changes once more."
+                    .to_owned(),
+            );
+        }
         let old = self.settings();
         let is_saved = self.change_settings(|settings| *settings = new);
         let new = self.settings();
@@ -319,6 +362,7 @@ impl App {
         let are_credentials_saved = self.save_credentials();
         self.generation.set(self.generation.get() + 1);
         self.apply_theme();
+        self.reset_destination();
         self.connection_changed();
         if !is_saved {
             return Err("The settings could not be written to disk.".to_owned());
@@ -420,7 +464,9 @@ impl App {
 
     fn open_window(self: &Rc<Self>) -> Result<(), PlatformError> {
         let window = MainWindow::new()?;
-        window.global::<Colors>().set_dark(self.is_dark());
+        let theme = window.global::<Colors>();
+        theme.set_dark(self.is_dark());
+        theme.set_mono(crate::fonts::mono().into());
         self.connect_shell(&window);
         self.connect_dialogs(&window);
         self.connect_toasts(&window);
@@ -477,6 +523,10 @@ impl App {
     /// Ends the app, after uploads have stopped and cleaned up. Stays open if they cannot.
     pub fn exit(self: &Rc<Self>) {
         if self.exiting.replace(true) {
+            // The question may be waiting in a window that was closed.
+            if !self.dialogs.is_empty() {
+                self.show_window();
+            }
             return;
         }
         let app = self.clone();
@@ -494,14 +544,15 @@ impl App {
         if !queue.is_running() {
             return true;
         }
-        let Some(keep_parts) = self.ask_keep_parts().await else {
+        let Some(keep_parts) = self.ask_before_exit().await else {
             return false;
         };
         queue.stop(keep_parts);
         let waiting = queue.clone();
+        let limit = self.stop_timeout.get();
         let stopped = self
             .run(async move {
-                tokio::time::timeout(STOP_TIMEOUT, waiting.wait_until_idle())
+                tokio::time::timeout(limit, waiting.wait_until_idle())
                     .await
                     .is_ok()
             })
@@ -509,7 +560,7 @@ impl App {
         if !stopped {
             self.log
                 .error("App.Exit", "Uploads did not stop before the exit.");
-            self.ask(dialogs::Dialog::message(
+            self.ask(Dialog::message(
                 "The app is still finishing an upload",
                 "Cloudflare R2 Uploader stayed open so that the upload can be continued later.",
             ))
@@ -567,4 +618,50 @@ fn log_panics(log: Arc<Log>) {
         log.error("App.Panic", &panic.to_string());
         default(panic);
     }));
+}
+
+// On Windows, the test program has no test here.
+#[cfg(all(test, any(unix, not(feature = "test-build"))))]
+mod tests {
+    use super::*;
+
+    /// This crate's tests use the engine as the program does. Only the test program accepts such an
+    /// address.
+    #[cfg(not(feature = "test-build"))]
+    #[test]
+    fn the_normal_program_refuses_addresses_without_encryption() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = uploader_core::settings::BucketProfile {
+            bucket_name: "bucket".to_owned(),
+            custom_endpoint: "http://127.0.0.1:9000".to_owned(),
+            ..Default::default()
+        };
+        let log = Arc::new(Log::new(directory.path(), 1));
+        let credentials = Credentials::new("id", "secret");
+        let settings = Settings::default();
+        assert!(Connection::new(&profile, &credentials, &settings, log).is_err());
+    }
+
+    /// Another program may hold the file while the app starts.
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_were_locked_at_the_start_are_not_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        // A folder in place of the file cannot be read, whatever the user may do.
+        fs::create_dir(&path).unwrap();
+        let app = App::new(AppPaths::new(directory.path())).unwrap();
+        assert!(!app.change_settings(|settings| settings.part_size_mib = 32));
+
+        fs::remove_dir(&path).unwrap();
+        let mut saved = Settings::fresh();
+        saved.bucket_profiles[0].bucket_name = "precious".to_owned();
+        SettingsStore::new(&path).save(&mut saved).unwrap();
+        assert!(app.apply_settings(Settings::fresh(), Vec::new()).is_err());
+        assert_eq!(app.settings().active_profile().bucket_name, "precious");
+        assert!(app.change_settings(|settings| settings.part_size_mib = 16));
+        let (settings, _) = SettingsStore::new(&path).load(&app.log);
+        assert_eq!(settings.active_profile().bucket_name, "precious");
+        assert_eq!(settings.part_size_mib, 16);
+    }
 }

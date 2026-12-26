@@ -284,6 +284,7 @@ mod tests {
             technical: String::new(),
             public_url: None,
             bucket: "bucket".to_owned(),
+            profile: String::new(),
             elapsed: Duration::ZERO,
         };
         finished.add(&item);

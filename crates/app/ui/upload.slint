@@ -55,8 +55,8 @@ export global Upload {
 
     in property <string> destination;
     in-out property <bool> editing;
-    in property <string> prefix;
-    in property <string> object-name;
+    in-out property <string> prefix;
+    in-out property <string> object-name;
     in property <bool> single-file;
     in property <int> overwrite;
     in property <bool> keep-folders;
@@ -128,7 +128,7 @@ component DestinationForm inherits Card {
             }
 
             TextField {
-                text: Upload.prefix;
+                text <=> Upload.prefix;
                 label: "Destination folder";
                 placeholder: "The top of the bucket";
                 mono: true;
@@ -172,7 +172,7 @@ component DestinationForm inherits Card {
 
                 if Upload.single-file: TextField {
                     width: 100%;
-                    text: Upload.object-name;
+                    text <=> Upload.object-name;
                     label: "Object name";
                     placeholder: "Keep the file name";
                     mono: true;

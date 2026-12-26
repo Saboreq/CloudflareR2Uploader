@@ -845,3 +845,67 @@ async fn a_lost_answer_is_not_a_conflict() {
     assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
     assert_eq!(u.fixture.server.keys(), ["a.txt"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn choosing_another_bucket_does_not_redirect_a_running_upload() {
+    let mut u = uploads().await;
+    u.fixture.settings.key_prefix = "releases".to_owned();
+    let slow = Fault::Delay { milliseconds: 200 };
+    u.fixture.server.set_rules([Rule::new("PutObject", slow)]);
+    let one = u.add("one.bin", b"1");
+    let two = u.add("two.bin", b"2");
+    assert!(u.start());
+    u.until("it is sent", || u.fixture.server.count("PutObject") == 1)
+        .await;
+
+    let mut other = u.fixture.settings.clone();
+    other.key_prefix.clear();
+    let mut profile = other.active_profile().clone();
+    profile.id = "another".to_owned();
+    profile.bucket_name = "another-bucket".to_owned();
+    other.active_bucket_profile_id = profile.id.clone();
+    other.bucket_profiles.push(profile);
+    u.queue.set_destination(&other, None);
+    let first = std::mem::replace(&mut u.fixture.settings, other.clone());
+    let three = u.add("three.bin", b"3");
+    u.queue.wait_until_idle().await;
+    assert_eq!(
+        (u.status(one), u.status(two)),
+        (Status::Completed, Status::Completed)
+    );
+    assert_eq!(
+        u.fixture.server.keys(),
+        ["releases/one.bin", "releases/two.bin"]
+    );
+    let item = u.item(three);
+    assert_eq!(
+        (item.status, item.bucket.as_str()),
+        (Status::Queued, "another-bucket")
+    );
+
+    // Without a running upload, all waiting files go where the page says.
+    u.queue.set_destination(&first, None);
+    assert_eq!(u.item(three).key, "releases/three.bin");
+    u.fixture.settings = first;
+    u.run().await;
+    assert_eq!(u.status(three), Status::Completed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_policy_applies_to_the_files_that_follow() {
+    let mut u = uploads().await;
+    u.fixture.settings.overwrite_behavior = OverwriteBehavior::Overwrite.stored();
+    u.fixture.server.put("two.bin", "older");
+    let slow = Fault::Delay { milliseconds: 200 };
+    u.fixture.server.set_rules([Rule::new("PutObject", slow)]);
+    u.add("one.bin", b"1");
+    let two = u.add("two.bin", b"2");
+    assert!(u.start());
+    u.until("it is sent", || u.fixture.server.count("PutObject") == 1)
+        .await;
+    u.fixture.settings.overwrite_behavior = OverwriteBehavior::Skip.stored();
+    u.queue.set_destination(&u.fixture.settings, None);
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(two), Status::Skipped);
+    assert_eq!(u.fixture.server.object("two.bin").unwrap().data, "older");
+}

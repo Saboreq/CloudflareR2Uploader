@@ -6,6 +6,8 @@ mod folders;
 pub mod installer;
 mod instance;
 pub mod locale;
+#[cfg(feature = "test-build")]
+pub mod memory;
 pub mod notifications;
 pub mod shell;
 pub mod signature;
