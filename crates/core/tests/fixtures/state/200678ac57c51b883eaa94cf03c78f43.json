@@ -1,0 +1,24 @@
+{
+  "stateId": "200678ac57c51b883eaa94cf03c78f43",
+  "localFilePath": "C:\\Users\\Zażółć\\Gęślą jaźń.zip",
+  "fileSize": 20000000,
+  "lastWriteUtc": "2026-08-04T13:15:04.1234567Z",
+  "bucketName": "storage",
+  "objectKey": "assets\/Źródło.bin",
+  "uploadId": "upload\/id+1==",
+  "partSize": 8388608,
+  "contentType": "application\/zip",
+  "createdUtc": "2026-08-04T13:20:04.1234567Z",
+  "parts": [
+    {
+      "partNumber": 1,
+      "eTag": "\"etag-1\"",
+      "size": 8388608
+    },
+    {
+      "partNumber": 2,
+      "eTag": "\"etag-2\"",
+      "size": 8388608
+    }
+  ]
+}
