@@ -43,7 +43,8 @@ where
         let error = match result {
             Err(error) if error.is_transient() && attempt < attempts => error,
             Err(error) => {
-                if !matches!(error, Error::Cancelled) {
+                // Asking whether something exists is not a failure.
+                if !matches!(error, Error::Cancelled) && !error.is_not_found() {
                     log.warning(
                         operation,
                         &format!("Failed after {attempt} attempt(s): {error}"),

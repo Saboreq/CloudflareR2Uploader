@@ -346,7 +346,7 @@ async fn one_file_can_be_cancelled_or_removed_while_the_others_go_on() {
         .await;
     u.queue.cancel(ids[0], false);
     u.queue.cancel(ids[2], false);
-    u.until("2 starts", || u.status(ids[1]) == Status::Uploading)
+    u.until("2 is sent", || u.fixture.server.count("PutObject") == 2)
         .await;
     u.queue.remove(ids[1], false);
     u.queue.wait_until_idle().await;
