@@ -598,7 +598,8 @@ fn log_panics(log: Arc<Log>) {
     }));
 }
 
-#[cfg(test)]
+// On Windows, the test program has no test here.
+#[cfg(all(test, any(unix, not(feature = "test-build"))))]
 mod tests {
     use super::*;
 
