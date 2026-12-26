@@ -637,6 +637,8 @@ async fn a_file_removed_while_it_is_checked_is_still_reported() {
     assert_eq!(u.queue.take_changes().order, Some(vec![]));
     // The same file can be added again at once.
     let again = u.add("a.txt", b"x");
+    // The run may have ended before the file was added.
+    u.start();
     u.queue.wait_until_idle().await;
     let finished: Vec<_> = u
         .finished
