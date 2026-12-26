@@ -4,6 +4,8 @@
 **Code tested:** `bf28cde` (branch `claude/gracious-fermat-fg7uy6`), Release build for `x86_64-pc-windows-msvc`, cross-built in the cloud with Rust 1.100.1 and cargo-xwin 0.25.0
 **Baseline:** WPF app, Release build of `3636c40`, with its own data folder
 
+> **Update, same day:** Findings 1 to 3 are fixed in `4133129`. See "Retest after the fixes" at the end. The sections before it describe the first build, `bf28cde`.
+
 ## Gate: PASS, with one check left
 
 - File drop works, using real Windows drag-and-drop with Explorer's file format. A drag that starts in File Explorer itself has not been tried (see Finding 1).
@@ -56,3 +58,20 @@ Private memory decides. Each value is the median of five readings after two idle
 - Everything ran on a separate, invisible Windows desktop, so the owner could keep working. On such a desktop there is no real cursor or taskbar, so the drag helper supplied its own mouse messages and the tray click was sent as a message to the tray window.
 - PC: Windows 11, 96 DPI. The three memory measurements ran at the same time; the launches took turns. The owner was using the PC, so startup times are approximate.
 - Scripts and screenshots are in `artifacts/`, which git ignores.
+
+## Retest after the fixes
+
+**Code tested:** `4133129`, cross-built the same way (build commit `8df66fe`). The PC was under heavy load from the owner's other work, so speed was not judged.
+
+| Finding | Result on this PC |
+|---|---|
+| 1. Drops report "copy" only | Fixed. Every accepted drop returned Copy and nothing else. All sample files were still in place. The app now uses its own `IDropTarget`. |
+| 2. Missing Chinese characters | Fixed. `报告-最终版.docx` shows every character with the software renderer. FemtoVG was not checked again, because it failed the memory gate. |
+| 3. `measure.ps1` finds the wrong window | Fixed in the code by the same method as the local copy used here. The committed script itself has not been run on Windows, because it opens windows in front of the user. |
+
+- All 15 automated tests pass on Windows, up from 8.
+- Drops repeated: one file (7 times), three files and a folder, five scripts, PDF, damaged PDF, 400 files, a cancelled drag, and a drop after closing to the tray and reopening. All behaved as expected.
+- In an earlier run, the first drop was refused. The test helper had released it at its first poll, before the drag had properly begun. With the helper corrected, the same drop was accepted every time.
+- Private memory: 13.2 MB with the window open and 8.4 MB in the tray (12.9 and 8.1 before). After the drop checks, including a PDF preview, it was 70.1 MB.
+
+**Still open:** a drag that starts in File Explorer itself, the tray menu's **Open** and **Exit**, and startup time for this build on a quiet PC.
