@@ -259,6 +259,18 @@ impl SelfTest {
         theme.set_dark(before);
     }
 
+    /// At the smallest size the window can have.
+    async fn small_shot(&self, name: &str) {
+        let window = self.window();
+        let before = window.window().size();
+        let smallest = slint::LogicalSize::new(900.0, 560.0);
+        window.window().set_size(smallest);
+        self.shot(name).await;
+        self.tab(30).await;
+        window.window().set_size(before);
+        pause(150).await;
+    }
+
     fn file(&self, name: &str, size: usize) -> PathBuf {
         let path = self.app.paths.root().join("sample files").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use chrono::{DateTime, Datelike, Local, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use windows::{
     Win32::{
         Foundation::SYSTEMTIME,
@@ -49,20 +49,31 @@ pub fn decimal_separator() -> String {
 pub fn date_time(time: DateTime<Utc>) -> String {
     let local = time.with_timezone(&Local);
     let time = local.format("%H:%M");
-    format!("{}, {time}", date(time_parts(&local), "d MMM yyyy"))
+    format!("{}, {time}", date(local.date_naive(), "d MMM yyyy"))
 }
 
-fn time_parts(local: &DateTime<Local>) -> SYSTEMTIME {
-    SYSTEMTIME {
-        wYear: local.year().clamp(1601, 9999) as u16,
-        wMonth: local.month() as u16,
-        wDay: local.day() as u16,
-        wHour: local.hour() as u16,
+/// Today as "2026-08-04", for file names.
+pub fn file_date() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// "4 August 2026" in the user's language.
+pub fn long_date(day: NaiveDate) -> String {
+    date(day, "d MMMM yyyy")
+}
+
+/// "Tuesday" in the user's language.
+pub fn weekday(day: NaiveDate) -> String {
+    date(day, "dddd")
+}
+
+fn date(day: NaiveDate, format: &str) -> String {
+    let parts = SYSTEMTIME {
+        wYear: day.year().clamp(1601, 9999) as u16,
+        wMonth: day.month() as u16,
+        wDay: day.day() as u16,
         ..Default::default()
-    }
-}
-
-fn date(parts: SYSTEMTIME, format: &str) -> String {
+    };
     let mut buffer = [0; 64];
     // SAFETY: all arguments outlive the call.
     let length = unsafe {
@@ -75,8 +86,7 @@ fn date(parts: SYSTEMTIME, format: &str) -> String {
             None,
         )
     };
-    text(&buffer, length)
-        .unwrap_or_else(|| format!("{}-{:02}-{:02}", parts.wYear, parts.wMonth, parts.wDay))
+    text(&buffer, length).unwrap_or_else(|| day.to_string())
 }
 
 /// The length Windows returns includes the zero at the end.
@@ -102,5 +112,8 @@ mod tests {
         assert!(matches!(decimal_separator().as_str(), "." | "," | "٫"));
         let text = date_time(DateTime::from_timestamp(1_785_849_304, 0).unwrap());
         assert!(text.contains("2026") && text.contains(':'), "{text}");
+        let day = NaiveDate::from_ymd_opt(2026, 8, 4).unwrap();
+        assert!(long_date(day).contains("2026") && long_date(day).contains('4'));
+        assert!(!weekday(day).is_empty() && !weekday(day).contains("2026"));
     }
 }

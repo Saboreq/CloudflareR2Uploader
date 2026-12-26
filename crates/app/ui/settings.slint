@@ -1,8 +1,1524 @@
-import { Theme } from "theme.slint";
+import { Theme, Layers } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, TextField, ComboBox, Toggle, Label, Hint, Badge, Progress,
+    Clickable
+} from "controls.slint";
+import { ScrollView, AboutSlint } from "std-widgets.slint";
+
+export enum SettingsSection { buckets, connection, transfers, application, notifications, updates, about }
+
+export enum ConnectionTest { none, running, passed, failed }
+
+export struct SettingsBucket {
+    name: string,
+    detail: string,
+    in-use: bool,
+    has-error: bool,
+}
+
+// Everything that can be edited, except the credentials.
+export struct SettingsValues {
+    // The selected bucket
+    account-id: string,
+    bucket-name: string,
+    endpoint: string,
+    public-base-url: string,
+
+    // Positions in the lists of choices
+    link-expiry: int,
+    parallel-parts: int,
+    retries: int,
+    theme: int,
+
+    threshold: string,
+    part-size: string,
+    retention: string,
+
+    prefer-public-urls: bool,
+    remember-credentials: bool,
+    forget-on-exit: bool,
+    verify-etag: bool,
+    start-with-windows: bool,
+    start-minimized: bool,
+    close-to-tray: bool,
+    minimize-to-tray: bool,
+    continue-minimized: bool,
+    confirm-deletes: bool,
+    show-notifications: bool,
+    notify-complete: bool,
+    notify-failure: bool,
+    notify-connection: bool,
+    notify-update: bool,
+    check-for-updates: bool,
+}
 
 export global SettingsForm {
+    in-out property <SettingsSection> section;
+    // Counts how often Rust chose the section. What had the keyboard may be gone then.
+    in property <int> focus-request;
+    in-out property <SettingsValues> values;
+    in-out property <string> access-key-id;
+    in-out property <string> secret-access-key;
+    in-out property <bool> secret-shown;
+
+    in property <[SettingsBucket]> buckets;
+    in property <[string]> bucket-names;
+    in property <int> bucket;
+    in property <[string]> expiry-choices;
+    in property <bool> has-credentials;
+
+    in property <string> endpoint-error;
+    in property <string> public-base-url-error;
+    in property <string> threshold-error;
+    in property <string> part-size-error;
+    in property <string> retention-error;
+    // Something is wrong with a bucket that is not selected.
+    in property <bool> other-bucket-error;
+    in property <bool> can-save;
+
+    in property <ConnectionTest> test;
+    in property <string> test-text;
+
+    in property <string> version;
+    in property <string> log-folder;
+
+    in property <string> update-status;
+    in property <string> update-notes;
+    in property <float> update-fraction;
+    in property <bool> update-failed;
+    in property <bool> update-waiting;
+    in property <bool> can-check;
+    in property <bool> can-download;
+    in property <bool> can-install;
+
+    callback edited();
+    callback section-changed(SettingsSection);
+    callback select-bucket(int);
+    callback add-bucket();
+    callback remove-bucket();
+    callback copy(string);
+    callback forget-credentials();
+    callback test-connection();
+    callback save();
+    callback cancel();
+    callback check-for-updates();
+    callback download-update();
+    callback install-update();
+    callback open-logs();
+    callback open-data();
+    callback open-repository();
+}
+
+component Heading inherits VerticalLayout {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> first;
+    padding-top: root.first ? 0px : 12px;
+    spacing: 3px;
+
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    if root.hint != "": Hint {
+        text: root.hint;
+    }
+}
+
+// A name on the left and the control on the right.
+component Line inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> error;
+    spacing: 12px;
+
+    VerticalLayout {
+        width: 150px;
+        alignment: start;
+
+        Text {
+            height: Theme.input-height;
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 5px;
+
+        HorizontalLayout {
+            min-height: Theme.input-height;
+            spacing: 8px;
+
+            @children
+        }
+
+        if root.error != "": HorizontalLayout {
+            spacing: 6px;
+
+            VerticalLayout {
+                alignment: start;
+                padding-top: 1px;
+
+                Icon {
+                    source: Icons.alert;
+                    size: 13px;
+                    color: Theme.danger;
+                }
+            }
+
+            Text {
+                text: root.error;
+                color: Theme.danger;
+                font-size: 12px;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// Where the control with the keyboard is, so that it can be scrolled into view.
+global FocusedControl {
+    out property <length> top;
+    out property <length> control-height;
+    out property <int> changes;
+    public function show(top: length, control-height: length) {
+        root.top = top;
+        root.control-height = control-height;
+        root.changes += 1;
+    }
+}
+
+component Action inherits Button {
+    layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component Choice inherits ComboBox {
+    layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component Field inherits TextField {
+    layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
+    edited => {
+        SettingsForm.edited();
+    }
+    accepted => {
+        SettingsForm.save();
+    }
+}
+
+component Switch inherits VerticalLayout {
+    in property <string> text;
+    in property <string> description;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    alignment: start;
+    // Puts the text level with the name on the left.
+    padding-top: 4px;
+    horizontal-stretch: 1;
+
+    Toggle {
+        text: root.text;
+        description: root.description;
+        checked: root.checked;
+        enabled: root.enabled;
+        layer: 1;
+        changed focused => {
+            if self.focused {
+                FocusedControl.show(self.absolute-position.y, self.height);
+            }
+        }
+        toggled(on) => {
+            root.toggled(on);
+            SettingsForm.edited();
+        }
+    }
+}
+
+component Note inherits VerticalLayout {
+    in property <string> text;
+    alignment: center;
+    horizontal-stretch: 1;
+
+    Hint {
+        text: root.text;
+    }
+}
+
+component NumberField inherits Rectangle {
+    in-out property <string> text <=> field.text;
+    in property <string> label;
+    in property <string> unit;
+    in property <bool> has-error;
+    width: 130px;
+    height: Theme.input-height;
+    horizontal-stretch: 0;
+
+    field := Field {
+        width: 100%;
+        height: 100%;
+        label: root.label + ", " + root.unit;
+        has-error: root.has-error;
+    }
+
+    Text {
+        x: parent.width - self.width - 10px;
+        text: root.unit;
+        color: Theme.text-3;
+        font-size: 12px;
+        accessible-role: none;
+    }
+}
+
+// A few choices next to each other, of which one is active. The arrow keys move between them.
+component Segments inherits Rectangle {
+    in property <[string]> model;
+    in property <int> current;
+    in property <string> label;
+    callback selected(int);
+
+    height: 32px;
+    horizontal-stretch: 0;
+    background: Theme.input;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: scope.has-focus ? Theme.accent-text : Theme.border;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    accessible-value: root.model[root.current];
+
+    scope := FocusScope {
+        enabled: Layers.top == 1;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow || event.text == Key.DownArrow) && root.current + 1 < root.model.length {
+                root.selected(root.current + 1);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow || event.text == Key.UpArrow) && root.current > 0 {
+                root.selected(root.current - 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+
+        for text[index] in root.model: Rectangle {
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: index == root.current ? Theme.accent-border : transparent;
+            background: index == root.current ? Theme.accent-wash : touch.has-hover ? Theme.hover : transparent;
+            accessible-role: radio-button;
+            accessible-label: text;
+            accessible-checked: index == root.current;
+            accessible-action-default => {
+                if Layers.top == 1 {
+                    root.selected(index);
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+
+                Text {
+                    text: text;
+                    color: index == root.current ? Theme.accent-text : Theme.text-2;
+                    font-size: 13px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+
+            touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.selected(index);
+                }
+            }
+        }
+    }
+}
+
+component NavigationItem inherits Rectangle {
+    in property <SettingsSection> section;
+    in property <string> text;
+    in property <image> icon;
+    in property <string> count;
+    in property <bool> has-dot;
+    in property <bool> has-error;
+    property <bool> active: SettingsForm.section == root.section;
+
+    height: 34px;
+    border-radius: 4px;
+    background: root.active ? Theme.accent-wash : area.hovered ? Theme.hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.text + (root.has-error ? ", has an error" : "");
+    accessible-item-selected: root.active;
+
+    if root.active: Rectangle {
+        x: 0px;
+        width: 2px;
+        border-radius: 1px;
+        background: Theme.accent-text;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 9px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: root.icon;
+                size: 14px;
+                color: root.active ? Theme.accent-text : Theme.text-2;
+            }
+        }
+
+        Label {
+            text: root.text;
+            color: root.active || area.hovered ? Theme.text : Theme.text-2;
+            font-weight: 500;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+
+        if root.count != "": Text {
+            text: root.count;
+            color: Theme.text-3;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+
+        if root.has-error: VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: Icons.alert;
+                size: 13px;
+                color: Theme.danger;
+            }
+        }
+
+        if root.has-dot: VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.accent-text;
+            }
+        }
+    }
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        label: root.text;
+        layer: 1;
+        clicked => {
+            SettingsForm.section = root.section;
+            SettingsForm.section-changed(root.section);
+        }
+    }
+}
+
+component BucketsSection inherits VerticalLayout {
+    spacing: 14px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Bucket profiles";
+        hint: "The buckets you can choose at the top of the window. Select one to edit it here and under Connection.";
+    }
+
+    Rectangle {
+        background: Theme.input;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+
+            for bucket[index] in SettingsForm.buckets: Rectangle {
+                height: 42px;
+                border-radius: 4px;
+                background: index == SettingsForm.bucket ? Theme.accent-wash : area.hovered ? Theme.hover : transparent;
+                border-width: 1px;
+                border-color: index == SettingsForm.bucket ? Theme.accent-border : transparent;
+
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Icon {
+                            source: Icons.bucket;
+                            size: 14px;
+                            color: index == SettingsForm.bucket ? Theme.accent-text : Theme.text-2;
+                        }
+                    }
+
+                    Label {
+                        text: bucket.name;
+                        font-weight: 500;
+                        accessible-role: none;
+                    }
+
+                    Label {
+                        text: bucket.detail;
+                        color: Theme.text-3;
+                        font-size: 12px;
+                        horizontal-stretch: 1;
+                    }
+
+                    if bucket.has-error: VerticalLayout {
+                        alignment: center;
+
+                        Badge {
+                            text: "Needs a correction";
+                            color: Theme.danger;
+                            wash: Theme.danger-wash;
+                        }
+                    }
+
+                    if bucket.in-use: VerticalLayout {
+                        alignment: center;
+
+                        Badge {
+                            text: "In use";
+                            color: Theme.success;
+                            wash: Theme.success-wash;
+                        }
+                    }
+                }
+
+                area := Clickable {
+                    width: 100%;
+                    height: 100%;
+                    label: bucket.name + (index == SettingsForm.bucket ? ", selected" : "") + (bucket.in-use ? ", in use" : "");
+                    layer: 1;
+                    changed focused => {
+                        if self.focused {
+                            FocusedControl.show(self.absolute-position.y, self.height);
+                        }
+                    }
+                    clicked => {
+                        SettingsForm.select-bucket(index);
+                    }
+                }
+            }
+        }
+    }
+
+    Line {
+        text: "Bucket name";
+
+        Field {
+            label: "Bucket name";
+            mono: true;
+            text <=> SettingsForm.values.bucket-name;
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+
+        Action {
+            text: "Add bucket";
+            icon: Icons.plus;
+            kind: ButtonKind.primary;
+            clicked => {
+                SettingsForm.add-bucket();
+            }
+        }
+
+        if SettingsForm.buckets.length > 1: Action {
+            text: "Remove";
+            icon: Icons.trash;
+            kind: ButtonKind.danger;
+            clicked => {
+                SettingsForm.remove-bucket();
+            }
+        }
+    }
+}
+
+component ConnectionSection inherits VerticalLayout {
+    spacing: 10px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "S3 credentials";
+        hint: "These are sent only to your R2 endpoint.";
+    }
+
+    if SettingsForm.buckets.length > 1: Line {
+        text: "Bucket profile";
+
+        Choice {
+            label: "Bucket profile";
+            icon: Icons.bucket;
+            model: SettingsForm.bucket-names;
+            current: SettingsForm.bucket;
+            selected(index) => {
+                SettingsForm.select-bucket(index);
+            }
+        }
+    }
+
+    Line {
+        text: "Bucket name";
+
+        Field {
+            label: "Bucket name";
+            mono: true;
+            text <=> SettingsForm.values.bucket-name;
+        }
+    }
+
+    Line {
+        text: "Account ID";
+
+        Field {
+            label: "Account ID";
+            mono: true;
+            text <=> SettingsForm.values.account-id;
+        }
+    }
+
+    Line {
+        text: "Access key ID";
+
+        Field {
+            label: "Access key ID";
+            mono: true;
+            text <=> SettingsForm.access-key-id;
+        }
+    }
+
+    Line {
+        text: "Secret access key";
+
+        Field {
+            label: "Secret access key";
+            mono: true;
+            secret: !SettingsForm.secret-shown;
+            text <=> SettingsForm.secret-access-key;
+        }
+
+        Action {
+            text: SettingsForm.secret-shown ? "Hide" : "Show";
+            icon: SettingsForm.secret-shown ? Icons.eye-off : Icons.eye;
+            tip: SettingsForm.secret-shown ? "Hide the secret access key" : "Show the secret access key";
+            control-height: Theme.input-height;
+            clicked => {
+                SettingsForm.secret-shown = !SettingsForm.secret-shown;
+            }
+        }
+    }
+
+    Line {
+        text: "Endpoint";
+        error: SettingsForm.endpoint-error;
+
+        Field {
+            label: "Endpoint";
+            mono: true;
+            has-error: SettingsForm.endpoint-error != "";
+            text <=> SettingsForm.values.endpoint;
+        }
+
+        if SettingsForm.values.endpoint != "": IconButton {
+            icon: Icons.copy;
+            label: "Copy the endpoint";
+            size: Theme.input-height;
+            layer: 1;
+            clicked => {
+                SettingsForm.copy(SettingsForm.values.endpoint);
+            }
+        }
+    }
+
+    Heading {
+        text: "Public access";
+        hint: "Used when copying public links and opening objects in the browser.";
+    }
+
+    Line {
+        text: "Public base URL";
+        error: SettingsForm.public-base-url-error;
+
+        Field {
+            label: "Public base URL";
+            mono: true;
+            has-error: SettingsForm.public-base-url-error != "";
+            text <=> SettingsForm.values.public-base-url;
+        }
+
+        if SettingsForm.values.public-base-url != "": IconButton {
+            icon: Icons.copy;
+            label: "Copy the public base URL";
+            size: Theme.input-height;
+            layer: 1;
+            clicked => {
+                SettingsForm.copy(SettingsForm.values.public-base-url);
+            }
+        }
+    }
+
+    Line {
+        text: "Temporary link expiry";
+
+        Choice {
+            width: 180px;
+            label: "Temporary link expiry";
+            model: SettingsForm.expiry-choices;
+            current: SettingsForm.values.link-expiry;
+            selected(index) => {
+                SettingsForm.values.link-expiry = index;
+                SettingsForm.edited();
+            }
+        }
+
+        Note {
+            text: "R2 allows at most 7 days.";
+        }
+    }
+
+    Line {
+        text: "Prefer public URLs";
+
+        Switch {
+            text: "Copy the public URL when public access is configured";
+            checked: SettingsForm.values.prefer-public-urls;
+            toggled(on) => {
+                SettingsForm.values.prefer-public-urls = on;
+            }
+        }
+    }
+
+    Heading {
+        text: "Credential storage";
+    }
+
+    Line {
+        text: "Remember";
+
+        Switch {
+            text: "Save credentials, encrypted for your Windows account";
+            description: SettingsForm.values.remember-credentials
+                ? "Protected with Windows DPAPI, so that other users cannot read them."
+                : "Credentials are kept until the app exits. Saved ones are deleted when you save.";
+            checked: SettingsForm.values.remember-credentials;
+            toggled(on) => {
+                SettingsForm.values.remember-credentials = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Session";
+
+        Switch {
+            text: "Forget credentials when the app exits";
+            checked: SettingsForm.values.forget-on-exit;
+            toggled(on) => {
+                SettingsForm.values.forget-on-exit = on;
+            }
+        }
+    }
+
+    if SettingsForm.has-credentials: Line {
+        Action {
+            text: "Forget credentials";
+            icon: Icons.trash;
+            kind: ButtonKind.danger;
+            clicked => {
+                SettingsForm.forget-credentials();
+            }
+        }
+
+        Note {
+            text: "Removes the credentials of every bucket at once.";
+        }
+    }
+}
+
+component TransfersSection inherits VerticalLayout {
+    spacing: 10px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Transfer settings";
+        hint: "These apply to every bucket. A running queue keeps the values it started with.";
+    }
+
+    Line {
+        text: "Parallel parts";
+
+        Choice {
+            width: 130px;
+            label: "Parallel parts";
+            model: ["1", "2", "3", "4", "5", "6", "7", "8"];
+            current: SettingsForm.values.parallel-parts;
+            selected(index) => {
+                SettingsForm.values.parallel-parts = index;
+                SettingsForm.edited();
+            }
+        }
+
+        Note {
+            text: "How many parts of a large file are sent at once. High values can trigger R2 rate limits.";
+        }
+    }
+
+    Line {
+        text: "Multipart threshold";
+        error: SettingsForm.threshold-error;
+
+        NumberField {
+            label: "Multipart threshold";
+            unit: "MB";
+            has-error: SettingsForm.threshold-error != "";
+            text <=> SettingsForm.values.threshold;
+        }
+
+        Note {
+            text: "Files above this size are uploaded in parts.";
+        }
+    }
+
+    Line {
+        text: "Part size";
+        error: SettingsForm.part-size-error;
+
+        NumberField {
+            label: "Part size";
+            unit: "MB";
+            has-error: SettingsForm.part-size-error != "";
+            text <=> SettingsForm.values.part-size;
+        }
+
+        Note {
+            text: "At least 5 MB and at most 5 GB.";
+        }
+    }
+
+    Line {
+        text: "Retries on failure";
+
+        Choice {
+            width: 130px;
+            label: "Retries on failure";
+            model: [
+                "1 attempt", "2 attempts", "3 attempts", "4 attempts", "5 attempts",
+                "6 attempts", "7 attempts", "8 attempts", "9 attempts", "10 attempts",
+            ];
+            current: SettingsForm.values.retries;
+            selected(index) => {
+                SettingsForm.values.retries = index;
+                SettingsForm.edited();
+            }
+        }
+
+        Note {
+            text: "The pause between attempts grows each time.";
+        }
+    }
+
+    Line {
+        text: "Integrity";
+
+        Switch {
+            text: "Verify the ETag after every upload";
+            description: "The size is always checked.";
+            checked: SettingsForm.values.verify-etag;
+            toggled(on) => {
+                SettingsForm.values.verify-etag = on;
+            }
+        }
+    }
+}
+
+component ApplicationSection inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Application behaviour";
+        hint: "Window, tray and startup.";
+    }
+
+    Line {
+        text: "Start with Windows";
+
+        Switch {
+            text: "Start after you sign in";
+            description: "The app then starts in the tray, without a window.";
+            checked: SettingsForm.values.start-with-windows;
+            toggled(on) => {
+                SettingsForm.values.start-with-windows = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Startup state";
+
+        Switch {
+            text: "Start minimised to the tray";
+            description: "Also when you start the app yourself.";
+            checked: SettingsForm.values.start-minimized;
+            toggled(on) => {
+                SettingsForm.values.start-minimized = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Close button";
+
+        Switch {
+            text: "Minimise to the tray instead of quitting";
+            checked: SettingsForm.values.close-to-tray;
+            toggled(on) => {
+                SettingsForm.values.close-to-tray = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Minimise button";
+
+        Switch {
+            text: "Minimise the window to the tray";
+            checked: SettingsForm.values.minimize-to-tray;
+            toggled(on) => {
+                SettingsForm.values.minimize-to-tray = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Background transfers";
+
+        Switch {
+            text: "Continue the queue while minimised";
+            description: "If this is off, minimising or hiding the window pauses the queue, and showing it continues.";
+            checked: SettingsForm.values.continue-minimized;
+            toggled(on) => {
+                SettingsForm.values.continue-minimized = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Confirmations";
+
+        Switch {
+            text: "Ask before deleting objects";
+            checked: SettingsForm.values.confirm-deletes;
+            toggled(on) => {
+                SettingsForm.values.confirm-deletes = on;
+            }
+        }
+    }
+
+    Line {
+        text: "Theme";
+
+        Segments {
+            label: "Theme";
+            model: ["Dark", "Light", "System"];
+            current: SettingsForm.values.theme;
+            selected(index) => {
+                SettingsForm.values.theme = index;
+                SettingsForm.edited();
+            }
+        }
+
+        Note {
+            text: "Changes when you save.";
+        }
+    }
+}
+
+component NotificationsSection inherits VerticalLayout {
+    property <bool> on: SettingsForm.values.show-notifications;
+    spacing: 14px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Notifications";
+        hint: "Messages from the tray. They never contain object names or links.";
+    }
+
+    Switch {
+        text: "Enable tray notifications";
+        checked: root.on;
+        toggled(on) => {
+            SettingsForm.values.show-notifications = on;
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+
+    Hint {
+        text: "The messages about transfers and the connection appear only while the window is hidden or minimised.";
+    }
+
+    Switch {
+        text: "Transfer completed";
+        description: "One message when the queue is done.";
+        checked: SettingsForm.values.notify-complete;
+        enabled: root.on;
+        toggled(on) => {
+            SettingsForm.values.notify-complete = on;
+        }
+    }
+
+    Switch {
+        text: "Transfer failed";
+        description: "One message for all files of a queue that failed.";
+        checked: SettingsForm.values.notify-failure;
+        enabled: root.on;
+        toggled(on) => {
+            SettingsForm.values.notify-failure = on;
+        }
+    }
+
+    Switch {
+        text: "Connection errors";
+        checked: SettingsForm.values.notify-connection;
+        enabled: root.on;
+        toggled(on) => {
+            SettingsForm.values.notify-connection = on;
+        }
+    }
+
+    Switch {
+        text: "Update available";
+        checked: SettingsForm.values.notify-update;
+        enabled: root.on;
+        toggled(on) => {
+            SettingsForm.values.notify-update = on;
+        }
+    }
+}
+
+component UpdatesSection inherits VerticalLayout {
+    spacing: 14px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Updates";
+        hint: "The signature, size and SHA-256 of an installer are checked before it can run. Nothing is installed without your consent.";
+    }
+
+    Switch {
+        text: "Check for updates automatically";
+        checked: SettingsForm.values.check-for-updates;
+        toggled(on) => {
+            SettingsForm.values.check-for-updates = on;
+        }
+    }
+
+    Rectangle {
+        background: Theme.input;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: SettingsForm.update-failed ? Theme.danger.with-alpha(0.5) : Theme.border;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+
+            Text {
+                text: SettingsForm.update-status;
+                color: SettingsForm.update-failed ? Theme.danger : Theme.text;
+                font-size: 13px;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+
+            if SettingsForm.update-fraction >= 0: Progress {
+                value: SettingsForm.update-fraction;
+            }
+
+            if SettingsForm.update-notes != "": Text {
+                text: SettingsForm.update-notes;
+                color: Theme.text-2;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            if SettingsForm.can-check || SettingsForm.can-download || SettingsForm.can-install: HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                if SettingsForm.can-install: Action {
+                    text: "Install and restart";
+                    kind: ButtonKind.primary;
+                    clicked => {
+                        SettingsForm.install-update();
+                    }
+                }
+
+                if SettingsForm.can-download: Action {
+                    text: "Download";
+                    icon: Icons.download;
+                    kind: ButtonKind.primary;
+                    clicked => {
+                        SettingsForm.download-update();
+                    }
+                }
+
+                if SettingsForm.can-check: Action {
+                    text: "Check for updates";
+                    icon: Icons.refresh;
+                    clicked => {
+                        SettingsForm.check-for-updates();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component AboutSection inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+
+    Heading {
+        first: true;
+        text: "Cloudflare R2 Uploader";
+        hint: "Version " + SettingsForm.version + ". Open source under the MIT License.";
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        Action {
+            text: "Repository";
+            icon: Icons.external-link;
+            tip: "Open the source code on GitHub";
+            clicked => {
+                SettingsForm.open-repository();
+            }
+        }
+    }
+
+    Heading {
+        text: "Activity history";
+    }
+
+    Line {
+        text: "Keep entries for";
+        error: SettingsForm.retention-error;
+
+        NumberField {
+            label: "Keep activity entries for";
+            unit: "days";
+            has-error: SettingsForm.retention-error != "";
+            text <=> SettingsForm.values.retention;
+        }
+
+        Note {
+            text: "Older entries are removed. 1 to 365 days.";
+        }
+    }
+
+    Heading {
+        text: "Locations";
+    }
+
+    Text {
+        text: SettingsForm.log-folder;
+        color: Theme.text-2;
+        font-family: Theme.mono;
+        font-size: 12px;
+        wrap: char-wrap;
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+
+        Action {
+            text: "Open logs";
+            icon: Icons.folder;
+            clicked => {
+                SettingsForm.open-logs();
+            }
+        }
+
+        Action {
+            text: "Open data folder";
+            icon: Icons.folder;
+            clicked => {
+                SettingsForm.open-data();
+            }
+        }
+    }
+
+    Heading {
+        text: "Built with";
+    }
+
+    HorizontalLayout {
+        alignment: start;
+
+        AboutSlint {
+            width: 150px;
+            height: 104px;
+        }
+    }
+}
+
+component TestResult inherits HorizontalLayout {
+    spacing: 10px;
+
+    if SettingsForm.test != ConnectionTest.none: VerticalLayout {
+        alignment: center;
+
+        Badge {
+            text: SettingsForm.test == ConnectionTest.running ? "Testing…"
+                : SettingsForm.test == ConnectionTest.passed ? "Connected" : "Failed";
+            color: SettingsForm.test == ConnectionTest.running ? Theme.accent-text
+                : SettingsForm.test == ConnectionTest.passed ? Theme.success : Theme.danger;
+            wash: SettingsForm.test == ConnectionTest.running ? Theme.accent-wash
+                : SettingsForm.test == ConnectionTest.passed ? Theme.success-wash : Theme.danger-wash;
+        }
+    }
+
+    Label {
+        text: SettingsForm.test-text;
+        color: Theme.text-3;
+        font-size: 12px;
+        horizontal-stretch: 1;
+    }
 }
 
 export component SettingsPage inherits Rectangle {
-    background: Theme.background;
+    background: Theme.scrim;
+    property <int> top: Layers.top;
+
+    // The keyboard belongs to this page again after a dialog has closed.
+    changed top => {
+        if root.top == 1 {
+            scope.focus();
+        }
+    }
+
+    property <int> focus-request: SettingsForm.focus-request;
+
+    changed focus-request => {
+        if root.top == 1 {
+            scope.focus();
+        }
+    }
+
+    init => {
+        scope.focus();
+    }
+
+    // Nothing behind the settings can be clicked or scrolled.
+    TouchArea {
+        scroll-event => {
+            accept
+        }
+    }
+
+    scope := FocusScope {
+        // It has nothing to show for it.
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if root.top != 1 {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                SettingsForm.cancel();
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                scroll.content-y = max(min(0px, scroll.visible-height - scroll.content-height), scroll.content-y - 200px);
+                return accept;
+            }
+            if event.text == Key.PageUp {
+                scroll.content-y = min(0px, scroll.content-y + 200px);
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(880px, root.width - 48px);
+            height: min(690px, root.height - 48px);
+            background: Theme.surface;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: groupbox;
+            accessible-label: "Settings";
+
+            VerticalLayout {
+                padding: 1px;
+
+                HorizontalLayout {
+                    height: 46px;
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        Icon {
+                            source: Icons.settings;
+                            color: Theme.accent-text;
+                        }
+                    }
+
+                    Label {
+                        text: "Settings";
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        IconButton {
+                            icon: Icons.close;
+                            label: "Close settings";
+                            framed: false;
+                            layer: 1;
+                            clicked => {
+                                SettingsForm.cancel();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    Rectangle {
+                        width: 190px;
+                        background: Theme.surface-2;
+
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 2px;
+                            alignment: start;
+
+                            NavigationItem {
+                                section: SettingsSection.buckets;
+                                text: "Buckets";
+                                icon: Icons.bucket;
+                                count: SettingsForm.buckets.length;
+                                has-error: SettingsForm.other-bucket-error;
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.connection;
+                                text: "Connection";
+                                icon: Icons.link;
+                                has-error: SettingsForm.endpoint-error != "" || SettingsForm.public-base-url-error != "";
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.transfers;
+                                text: "Transfers";
+                                icon: @image-url("icons/transfers.svg");
+                                has-error: SettingsForm.threshold-error != "" || SettingsForm.part-size-error != "";
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.application;
+                                text: "Application";
+                                icon: @image-url("icons/window.svg");
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.notifications;
+                                text: "Notifications";
+                                icon: @image-url("icons/bell.svg");
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.updates;
+                                text: "Updates";
+                                icon: Icons.refresh;
+                                has-dot: SettingsForm.update-waiting;
+                            }
+
+                            NavigationItem {
+                                section: SettingsSection.about;
+                                text: "About";
+                                icon: Icons.info;
+                                has-error: SettingsForm.retention-error != "";
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 1px;
+                        background: Theme.border;
+                    }
+
+                    scroll := ScrollView {
+                        horizontal-stretch: 1;
+                        content-width: self.visible-width;
+                        content-height: content.preferred-height;
+                        property <SettingsSection> section: SettingsForm.section;
+                        changed section => {
+                            self.content-y = 0px;
+                        }
+
+                        property <int> focus-changes: FocusedControl.changes;
+                        changed focus-changes => {
+                            // Leaves a little of what is next to it visible.
+                            if FocusedControl.top < self.absolute-position.y + 16px {
+                                self.content-y = min(0px, self.content-y + self.absolute-position.y + 16px - FocusedControl.top);
+                            } else if FocusedControl.top + FocusedControl.control-height > self.absolute-position.y + self.visible-height - 16px {
+                                self.content-y -= FocusedControl.top + FocusedControl.control-height - self.absolute-position.y - self.visible-height + 16px;
+                            }
+                        }
+
+                        content := VerticalLayout {
+                            width: scroll.visible-width;
+                            padding: 20px;
+                            padding-right: 24px;
+                            alignment: start;
+
+                            if SettingsForm.section == SettingsSection.buckets: BucketsSection { }
+
+                            if SettingsForm.section == SettingsSection.connection: ConnectionSection { }
+
+                            if SettingsForm.section == SettingsSection.transfers: TransfersSection { }
+
+                            if SettingsForm.section == SettingsSection.application: ApplicationSection { }
+
+                            if SettingsForm.section == SettingsSection.notifications: NotificationsSection { }
+
+                            if SettingsForm.section == SettingsSection.updates: UpdatesSection { }
+
+                            if SettingsForm.section == SettingsSection.about: AboutSection { }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+
+                    if SettingsForm.section == SettingsSection.buckets || SettingsForm.section == SettingsSection.connection: Button {
+                        text: "Test connection";
+                        icon: Icons.refresh;
+                        control-height: 32px;
+                        enabled: SettingsForm.test != ConnectionTest.running;
+                        layer: 1;
+                        clicked => {
+                            SettingsForm.test-connection();
+                        }
+                    }
+
+                    if SettingsForm.section == SettingsSection.buckets || SettingsForm.section == SettingsSection.connection: TestResult {
+                        horizontal-stretch: 1;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 0.01;
+                    }
+
+                    Button {
+                        text: "Cancel";
+                        control-height: 32px;
+                        layer: 1;
+                        clicked => {
+                            SettingsForm.cancel();
+                        }
+                    }
+
+                    Button {
+                        text: "Save";
+                        kind: ButtonKind.primary;
+                        control-height: 32px;
+                        enabled: SettingsForm.can-save;
+                        layer: 1;
+                        clicked => {
+                            SettingsForm.save();
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

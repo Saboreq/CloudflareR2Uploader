@@ -6,14 +6,16 @@ import {
 import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, ToastKind, DialogData, DialogButton } from "dialogs.slint";
 import { UploadPage, Upload, UploadRow, RowState } from "upload.slint";
 import { FilesPage, Files } from "files.slint";
-import { ActivityPage, Activity } from "activity.slint";
-import { SettingsPage, SettingsForm } from "settings.slint";
+import { ActivityPage, Activity, ActivityRow, ActivityField, ActivityKind, ActivityTone } from "activity.slint";
+import {
+    SettingsPage, SettingsForm, SettingsValues, SettingsBucket, SettingsSection, ConnectionTest
+} from "settings.slint";
 import { Inspector } from "inspector.slint";
 // Everything Rust uses, one line per page.
 export { Files }
 export { Inspector }
-export { Activity }
-export { SettingsForm }
+export { Activity, ActivityRow, ActivityField, ActivityKind, ActivityTone }
+export { SettingsForm, SettingsValues, SettingsBucket, SettingsSection, ConnectionTest }
 import { Palette } from "std-widgets.slint";
 import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Regular.ttf";
 import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Medium.ttf";
@@ -37,7 +39,7 @@ export global Shell {
     in property <int> unread;
     // Turned on when the page is finished.
     out property <bool> has-files: false;
-    out property <bool> has-activity: false;
+    out property <bool> has-activity: true;
     callback page-changed(Page);
     callback select-bucket(int);
     callback open-settings();
@@ -308,7 +310,8 @@ export component MainWindow inherits Window {
         x: root.width - self.width - 16px;
         y: 0px;
         width: min(380px, root.width - 32px);
-        height: root.height - 60px;
+        // Above the buttons at the bottom of the settings.
+        height: root.height - 60px - (Layers.settings ? max(24px, (root.height - 690px) / 2) : 0px);
     }
 
     for data in Dialogs.shown: DialogLayer {

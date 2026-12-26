@@ -200,8 +200,8 @@ impl SelfTest {
             .await;
         self.check_names("the Upload page with files");
 
-        // Bucket, Settings, the tab, Files, Folder, Edit.
-        self.tab(6).await;
+        // Bucket, Settings, two tabs, Files, Folder, Edit.
+        self.tab(7).await;
         self.shot("upload-keyboard").await;
         self.press(Key::Return);
         self.until("Enter opens the destination", || page.get_editing())

@@ -82,6 +82,7 @@ export component Button {
     in property <bool> enabled: true;
     in property <int> layer: 0;
     in property <length> control-height: Theme.control;
+    out property <bool> focused: area.focused;
     callback clicked <=> area.clicked;
     public function take-focus() {
         area.take-focus();
@@ -524,6 +525,7 @@ export component ComboBox {
     in property <bool> enabled: true;
     in property <int> layer: 0;
     in property <length> control-height: Theme.input-height;
+    out property <bool> focused: scope.has-focus;
     callback selected(int);
 
     height: root.control-height;
@@ -664,6 +666,7 @@ export component Toggle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <int> layer: 0;
+    out property <bool> focused: scope.has-focus;
     callback toggled(bool);
 
     vertical-stretch: 0;

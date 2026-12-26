@@ -64,7 +64,6 @@ impl Dialog {
         Self::new(title, message).buttons(&[("Close", ButtonKind::Normal)])
     }
 
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn error(error: &Error) -> Self {
         let explanation = error.explain();
         let mut dialog = Self::message(explanation.headline, explanation.detail);

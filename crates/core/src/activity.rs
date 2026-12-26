@@ -7,7 +7,9 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard},
 };
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{
+    DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeDelta, TimeZone, Utc,
+};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -225,7 +227,7 @@ pub struct Query {
 }
 
 impl Query {
-    fn matches(&self, record: &Record) -> bool {
+    pub fn matches(&self, record: &Record) -> bool {
         let in_category = if self.errors_only {
             record.outcome == Outcome::Failed
         } else {
@@ -249,27 +251,89 @@ impl Query {
     }
 }
 
+/// The start of the first of the last `days` days in this time zone. One day means today.
+pub fn start_of_days(days: u32) -> DateTime<Utc> {
+    start_of_days_at(&Local::now(), days)
+}
+
+fn start_of_days_at<Z: TimeZone>(now: &DateTime<Z>, days: u32) -> DateTime<Utc> {
+    let today = now.date_naive();
+    let first = today.checked_sub_days(Days::new(u64::from(days.saturating_sub(1))));
+    let midnight = first.unwrap_or(today).and_time(NaiveTime::MIN);
+    // Where the clocks change at midnight, that time does not exist, and the day starts an hour later.
+    let start = [midnight, midnight + TimeDelta::hours(1)]
+        .iter()
+        .find_map(|time| now.timezone().from_local_datetime(time).earliest());
+    start.map_or_else(|| midnight.and_utc(), |start| start.with_timezone(&Utc))
+}
+
+/// The records of one day in this time zone.
+#[derive(Debug, PartialEq)]
+pub struct Day {
+    pub date: NaiveDate,
+    /// 0 is today, 1 is yesterday.
+    pub days_ago: i64,
+    /// With their local times.
+    pub records: Vec<(NaiveDateTime, Record)>,
+}
+
+/// Splits sorted records into days, in the same order.
+pub fn by_day(records: Vec<Record>) -> Vec<Day> {
+    by_day_at(records, &Local::now())
+}
+
+fn by_day_at<Z: TimeZone>(records: Vec<Record>, now: &DateTime<Z>) -> Vec<Day> {
+    let zone = now.timezone();
+    let today = now.date_naive();
+    let mut days: Vec<Day> = Vec::new();
+    // Windows takes long to look up the time zone. It changes at most every quarter of an hour, and most
+    // records are close together.
+    let mut known = None;
+    for record in records {
+        let quarter = record.time.timestamp().div_euclid(15 * 60);
+        let offset = match known {
+            Some((known, offset)) if known == quarter => offset,
+            _ => zone
+                .offset_from_utc_datetime(&record.time.naive_utc())
+                .fix(),
+        };
+        known = Some((quarter, offset));
+        let time = record.time.naive_utc() + offset;
+        match days.last_mut() {
+            Some(day) if day.date == time.date() => day.records.push((time, record)),
+            _ => days.push(Day {
+                date: time.date(),
+                days_ago: (today - time.date()).num_days(),
+                records: vec![(time, record)],
+            }),
+        }
+    }
+    days
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub events: usize,
+    /// Everything that did not fail, as in 1.x.
+    pub succeeded: usize,
     pub failed: usize,
     pub transferred: u64,
 }
 
-pub fn summarize(records: &[Record]) -> Summary {
-    let is_transfer = |r: &&Record| matches!(r.action, Action::Upload | Action::Download);
-    Summary {
-        events: records.len(),
-        failed: records
-            .iter()
-            .filter(|r| r.outcome == Outcome::Failed)
-            .count(),
-        transferred: records
-            .iter()
-            .filter(is_transfer)
-            .filter_map(|r| r.size)
-            .sum(),
+pub fn summarize<'a>(records: impl IntoIterator<Item = &'a Record>) -> Summary {
+    let mut summary = Summary::default();
+    for record in records {
+        summary.events += 1;
+        if record.outcome == Outcome::Failed {
+            summary.failed += 1;
+        } else {
+            summary.succeeded += 1;
+        }
+        if matches!(record.action, Action::Upload | Action::Download) {
+            summary.transferred += record.size.unwrap_or(0);
+        }
     }
+    summary
 }
 
 pub struct History {
@@ -521,6 +585,45 @@ mod tests {
             (summary.events, summary.failed, summary.transferred),
             (3, 1, 20)
         );
+    }
+
+    #[test]
+    fn days_follow_the_local_time_zone() {
+        let at = |text: &str| Record {
+            time: time::parse_utc(text).unwrap(),
+            ..upload(text, 0)
+        };
+        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let now = time::parse_utc("2026-08-04T22:30:00Z").unwrap();
+        // It is already 0:30 on the 5th there.
+        let now = now.with_timezone(&zone);
+        let records = [
+            at("2026-08-04T22:10:00Z"),
+            at("2026-08-04T21:50:00Z"),
+            at("2026-08-03T22:00:00Z"),
+            at("2026-08-01T12:00:00Z"),
+        ];
+        let days: Vec<_> = by_day_at(records.to_vec(), &now)
+            .iter()
+            .map(|day| (day.date.to_string(), day.days_ago, day.records.len()))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                ("2026-08-05".to_owned(), 0, 1),
+                ("2026-08-04".to_owned(), 1, 2),
+                ("2026-08-01".to_owned(), 4, 1),
+            ]
+        );
+        let times: Vec<_> = by_day_at(records.to_vec(), &now)
+            .iter()
+            .flat_map(|day| day.records.iter().map(|(time, _)| time.time().to_string()))
+            .collect();
+        assert_eq!(times, ["00:10:00", "23:50:00", "00:00:00", "14:00:00"]);
+        let start = |days| time::format_utc(start_of_days_at(&now, days));
+        assert_eq!(start(1), "2026-08-04T22:00:00.0000000Z");
+        assert_eq!(start(7), "2026-07-29T22:00:00.0000000Z");
+        assert!(by_day_at(Vec::new(), &now).is_empty());
     }
 
     #[test]

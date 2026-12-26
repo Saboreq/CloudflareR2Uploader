@@ -98,7 +98,10 @@ impl App {
     }
 
     /// The number next to "Activity".
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
+    pub fn unread(&self) -> usize {
+        self.shell.unread.get()
+    }
+
     pub fn set_unread(&self, unread: usize) {
         self.shell.unread.set(unread);
         self.refresh_shell();
