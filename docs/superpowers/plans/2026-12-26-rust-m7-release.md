@@ -1,0 +1,80 @@
+# Milestone 7: Release
+
+**Goal:** version 2.0.0 can be built, checked, signed and published, and upgrades version 1 in place. The .NET code is removed later, in a commit of its own: see `2026-12-26-rust-m7-removal.md`.
+
+## Steps
+
+- [x] Setup program: installs the Rust program and its licences, removes the files of 1.0.0 and 1.1.0 by name.
+- [x] `build/Build-Release.ps1` builds, checks and packs the Rust program. `deploy/Publish-CloudflareUpdate.ps1` signs with the Rust tool.
+- [x] CI and release workflow, `deny.toml`, list and texts of the licences.
+- [x] Tests of the release rules and of the release scripts adapted.
+- [x] README, changelog, release and update guides.
+- [ ] Icon, version and manifest inside the program: `crates/app/build.rs` (drafted as a patch for the lead). Without them the release build stops.
+- [ ] `crates/update-signer` (Milestone 6). Without it the build with an update address stops.
+- [ ] After the merge: run `build/Write-ThirdPartyNotices.ps1` again, because other milestones add packages.
+- [ ] New screenshots in place of `docs/images/cloudflare-r2-uploader.png` and `Images/`, from the CI artifact.
+- [ ] First run of both workflows on Windows.
+- [ ] Parity check by a person on Windows, then the removal.
+
+## Names other parts rely on
+
+| Name | Meaning |
+|---|---|
+| `UPDATE_BASE_URL`, `UPDATE_PREFIX`, `UPDATE_MANIFEST_PUBLIC_KEY` | Repository variables. Only `release.yml` reads them. |
+| `-UpdateBaseUrl`, `-UpdatePrefix`, `-UpdateManifestPublicKey`, `-RequireSignedUpdate` | Parameters of `Build-Release.ps1`. The first and third default to `CLOUDFLARE_R2_UPDATER_BASE_URL` and `CLOUDFLARE_R2_UPDATER_MANIFEST_PUBLIC_KEY`, as before. |
+| `update-source.json` | Beside the program, with `manifestUrl` and `manifestPublicKey`, as in 1.x. The app reads it when it runs; nothing about updates is compiled in. No file means no updates. |
+| `<base>/<prefix>/manifest.json` | The manifest address the build writes into that file. |
+| `crates/update-signer/Cargo.toml` | A workspace member with exactly one program. Commands, options, output and exit codes as in the .NET tool. |
+| `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /UPDATE=1` | How the updater starts the setup. `/UPDATE=1` opens the app again with `--show`. |
+
+## Choices
+
+- **The version is the one in `Cargo.toml`.** The program compares it with the update manifest, so a build under any other number would be wrong. A tag that differs stops the build. CI builds carry the same number, but have no update address.
+- **Old files are removed after the new program is in place**, not before, so a setup that fails early leaves a complete version 1. It happens only where version 1 is found. The names come from installing the published 1.0.0 and 1.1.0; a build of the last .NET code has the same files.
+- **The README and the screenshot are no longer installed.** The licences are, with their full texts.
+- **The setup contains exactly the expected files.** The build stops if there is one more or one less.
+- **Static C runtime:** `.cargo/config.toml` asks for it, and `build/PeImports.ps1` proves it: it reads the import and delay-import tables of the finished program and stops at `VCRUNTIME`, `MSVCP`, `ucrtbase` or `api-ms-win-crt-*`. No `dumpbin` needed.
+- **Cargo names the program it built.** The scripts read the path from Cargo's messages. The security tests use the same way to put a watcher in front of the real signing tool.
+- **Signing stays on the owner's PC.** The release workflow builds and creates the GitHub Release, and never sees the private key.
+- **Allowed actions are the same three as before.** Rust comes with the Windows and Linux runners. `cargo-deny` is downloaded by version and SHA-256.
+- **No Cargo cache.** The value of a caching action could not be checked with `gh api` from here. A cache would also be one more way into a release build.
+- **`release.yml` gives the write token only to its last step**, and Git no longer keeps it in the checkout. About 300 packages run code while they are compiled.
+- **The tests of the release rules stay in .NET**, as a small test project that needs nothing from `src`. Its assembly is also the stand-in for a setup program in the PowerShell tests.
+- **`chrono` is on the ignore list of `deny.toml`** (RUSTSEC-2026-0543: no longer maintained, no known flaw). Slint 1.19 uses it too, so replacing our own use would not remove it.
+
+## Going back to version 1
+
+Run the setup of 1.1.0. It installs into the same folder and reads the same data. It needs the .NET 10 Desktop Runtime. `LICENSE` and two files in `licenses` stay behind and do no harm. Running the setup of version 2 later works again.
+
+## What to test by hand on Windows
+
+- [ ] Upgrade from 1.1.0 while it runs in the tray, by double-clicking the setup, and once through **Download and install** in 1.1.0.
+- [ ] After it: settings, credentials, history, an unfinished upload, desktop and Start menu entries, start with Windows.
+- [ ] The install folder has none of the old files, and a file you put there yourself is still there.
+- [ ] A PC without .NET and without the Visual C++ package.
+- [ ] Back to 1.1.0, and forward again.
+- [ ] Uninstall: the data stays.
+- [ ] Properties of the program show the version and icon; sharp text after moving the window between screens with different scaling.
+
+## Steps for the owner, in this order
+
+1. Merge, and wait until **CI** is green on `main`. Take the setup from the artifact `cloudflare-r2-uploader-windows` and go through the list above. This build has no update address.
+2. Create the signing key on your own PC, outside the repository: the two `openssl` commands in `deploy/README.md`. Keep the PFX and its password in two safe places. Without them, installed copies can no longer be updated.
+3. Print the public key with `export-public-key` (same guide), and save it under **GitHub > Settings > Secrets and variables > Actions > Variables** as `UPDATE_MANIFEST_PUBLIC_KEY`.
+4. On the same page, check `UPDATE_BASE_URL` and `UPDATE_PREFIX`. Together they have to give the address version 1 already uses: `https://downloads.saboreq.xyz/cloudflare-r2-uploader/manifest.json`. Otherwise people with version 1 never see the update.
+5. Check the update channel: the bucket exists, the domain is connected, and `*/manifest.json` is not cached.
+6. Test real uploads, downloads, moving and deleting with a separate test bucket and a key that can reach only that bucket.
+7. Test the whole update with another prefix, so that nobody is offered anything:
+   1. Run `deploy/Publish-CloudflareUpdate.ps1` with `Version = '2.0.0-rc.1'` and `Prefix = 'cloudflare-r2-uploader-test'`.
+   2. Install 1.1.0, change `manifestUrl` in its `update-source.json` to the test address, and update from inside the app.
+8. Publish the release candidate: `git tag v2.0.0-rc.1`, `git push origin v2.0.0-rc.1`. The workflow creates a GitHub prerelease. Do **not** publish it to the update channel: that would offer it to everyone.
+9. Use it for a while. Confirm parity with the list in the design.
+10. Have the .NET code removed as `2026-12-26-rust-m7-removal.md` describes, with green CI.
+11. Set `version = "2.0.0"` in `Cargo.toml`, update `Cargo.lock` and `CHANGELOG.md`, merge, and push the tag `v2.0.0`.
+12. Download the setup from the GitHub Release and publish exactly that file with `Publish-CloudflareUpdate.ps1 -SkipBuild -InstallerPath <file>`. From then on, 1.x and the release candidate offer 2.0.0.
+
+## Known limits
+
+- 1.0.0 was a 32-bit setup, so its uninstaller (`unins000.exe` and `.dat`) stays in the folder after an upgrade, also from 1.0.0 to 1.1.0. Windows uses the right one.
+- Uninstalling leaves the "start with Windows" entry, as in version 1.
+- Twelve packages contain no licence file. `licenses/Rust-packages.txt` lists them with the licence they state.
