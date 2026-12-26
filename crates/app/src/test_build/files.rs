@@ -94,7 +94,7 @@ impl SelfTest {
                 self.server.put(&key, "");
             }
         }
-        self.check_memory("with a list").await;
+        let before = self.memory("with a list").await;
         self.shot("files-nothing-selected").await;
         self.open(FOLDER).await;
         page.invoke_toggle_inspector();
@@ -102,7 +102,7 @@ impl SelfTest {
 
         self.keyboard().await;
         page.invoke_toggle_inspector();
-        self.previews(&panel).await;
+        self.previews(&panel, before).await;
         self.several(&page).await;
         self.empty_lists(&page).await;
         self.names(&page).await;
@@ -110,6 +110,14 @@ impl SelfTest {
         self.downloading(&page).await;
         self.sizes_and_window().await;
         self.other_places(&page).await;
+    }
+
+    /// Private memory in megabytes. Other pages were used before, so only the growth says something.
+    async fn memory(&self, state: &str) -> f64 {
+        pause(3000).await;
+        let megabytes = uploader_platform::memory::private_bytes() as f64 / (1024.0 * 1024.0);
+        self.say(&format!("Private memory {state}: {megabytes:.1} MB"));
+        megabytes
     }
 
     async fn keyboard(&self) {
@@ -149,7 +157,7 @@ impl SelfTest {
         .await;
     }
 
-    async fn previews(&self, panel: &Inspector<'_>) {
+    async fn previews(&self, panel: &Inspector<'_>, before: f64) {
         self.until_preview("installer-banner.png", PreviewState::Image)
             .await;
         assert_eq!((panel.get_image_width(), panel.get_pages()), (1600.0, 1));
@@ -186,8 +194,11 @@ impl SelfTest {
         self.until("a folder is shown", || panel.get_is_folder())
             .await;
         self.shot("inspector-folder").await;
-        self.check_memory("with previews").await;
+        self.memory("with previews").await;
         self.pdf(panel).await;
+        let after = self.memory("after previews were closed").await;
+        assert!(after < before + 15.0, "previews leave memory behind");
+        self.window().global::<Files>().invoke_toggle_inspector();
     }
 
     /// Windows renders PDF files. Everywhere else, and in Wine, this shows what a failure looks like.
@@ -208,10 +219,8 @@ impl SelfTest {
         } else {
             self.say("There is no PDF renderer on this system.");
         }
-        let window = self.window();
-        window.global::<Files>().invoke_toggle_inspector();
-        self.check_memory("after previews were closed").await;
-        window.global::<Files>().invoke_toggle_inspector();
+        // Closes the preview.
+        self.window().global::<Files>().invoke_toggle_inspector();
     }
 
     async fn several(&self, page: &Files<'_>) {

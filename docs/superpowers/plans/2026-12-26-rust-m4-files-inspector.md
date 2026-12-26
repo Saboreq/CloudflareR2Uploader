@@ -41,7 +41,7 @@ It ends when the preview closes or changes, when the window closes, after 20 sec
 - [ ] No console window appears, and no second process stays in Task Manager after the preview closes or the app is ended by force.
 - [ ] The context menu: right click, the menu key and Shift+F10. The shortcuts are aligned on the right.
 - [ ] The folder and file dialogs, and "Open" on a picture.
-- [ ] Memory after a PDF preview was closed.
+- [ ] Memory after a PDF preview was closed. In Wine the page and its picture previews added about 4 MB, but the PDF renderer does not run there.
 - [ ] Narrator reads rows, columns and the state of the selection.
 
 ## Not finished
