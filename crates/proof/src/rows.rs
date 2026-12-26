@@ -1,5 +1,7 @@
 //! Sample rows for the list.
 
+use std::path::Path;
+
 use crate::RowData;
 
 /// Names in every script the app has to draw. They come first, so they are visible without scrolling.
@@ -43,6 +45,23 @@ pub fn sample_rows(count: usize) -> Vec<RowData> {
         )
     });
     named.chain(generated).take(count).collect()
+}
+
+/// Describes a dropped file or folder. Something that cannot be read still gets a row.
+pub fn row_for_path(path: &Path) -> RowData {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let metadata = path.metadata().ok();
+    let is_folder = metadata.as_ref().is_some_and(|m| m.is_dir());
+    let kind = match path.extension() {
+        _ if is_folder => "Folder".to_owned(),
+        Some(extension) => extension.to_string_lossy().to_uppercase(),
+        None => "File".to_owned(),
+    };
+    let size = match metadata {
+        Some(m) if !is_folder => format!("{:.1} KB", m.len() as f64 / 1024.0),
+        _ => "–".to_owned(),
+    };
+    row(&name.to_string_lossy(), &kind, &size, "–")
 }
 
 fn row(name: &str, kind: &str, size: &str, modified: &str) -> RowData {

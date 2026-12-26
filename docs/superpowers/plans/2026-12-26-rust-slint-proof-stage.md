@@ -143,7 +143,7 @@ pub fn install(
 );
 ```
 
-- [ ] **Step 1: Write the failing tests** in `file_drop.rs`
+- [x] **Step 1: Write the failing tests** in `file_drop.rs`
 
 ```rust
 #[test]
@@ -179,18 +179,18 @@ fn dropping_clears_the_highlight_once() {
 }
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `cargo test -p r2-proof file_drop`
 Expected: does not compile, `DropCollector` not found.
 
-- [ ] **Step 3: Implement `DropCollector` and `install`**
+- [x] **Step 3: Implement `DropCollector` and `install`**
 
 `install` uses `WinitWindowAccessor::on_winit_window_event` and always returns `EventResult::Propagate`. On the first `DroppedFile` of a batch it schedules one `slint::Timer::single_shot` of zero duration, which calls `take_batch` and passes the result to `on_batch`. Paths stay `PathBuf`; convert to text only for display.
 
-- [ ] **Step 4: Run the tests.** Expected: 4 passed.
+- [x] **Step 4: Run the tests.** Expected: 4 passed.
 
-- [ ] **Step 5: Connect it**
+- [x] **Step 5: Connect it**
 
 `show_window` calls `install` for every new `MainWindow`. Signals set `drag-over`. A batch adds rows at the top and sets `status` to `Dropped N items`.
 
@@ -205,7 +205,7 @@ Run: `cargo run -p r2-proof --release`, then confirm each:
 
 If 1, 2 or 4 fails, replace `install` with a native `IDropTarget` behind the same signature, and repeat this step.
 
-- [ ] **Step 7: Commit** with message `feat: accept Explorer file drops in the proof app`
+- [x] **Step 7: Commit** with message `feat: accept Explorer file drops in the proof app`
 
 ---
 

@@ -2,14 +2,17 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod file_drop;
 mod rows;
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use slint::{
-    CloseRequestResponse, ComponentHandle, ModelRc, PlatformError, Timer, VecModel,
+    CloseRequestResponse, ComponentHandle, Model, ModelRc, PlatformError, Timer, VecModel,
     winit_030::WinitWindowAccessor,
 };
+
+use file_drop::DropSignal;
 
 slint::include_modules!();
 
@@ -47,7 +50,7 @@ impl App {
     fn create_window(self: &Rc<Self>) -> Result<MainWindow, PlatformError> {
         let window = MainWindow::new()?;
         window.set_rows(ModelRc::from(self.rows.clone()));
-        window.set_status(format!("{ROW_COUNT} sample rows").into());
+        window.set_status(format!("{} rows", self.rows.row_count()).into());
 
         let app = Rc::downgrade(self);
         window.window().on_close_requested(move || {
@@ -61,8 +64,37 @@ impl App {
             CloseRequestResponse::HideWindow
         });
 
+        let weak = window.as_weak();
+        let app = Rc::downgrade(self);
+        file_drop::install(
+            window.window(),
+            {
+                let weak = weak.clone();
+                move |signal| {
+                    if let Some(window) = weak.upgrade() {
+                        window.set_drag_over(signal == DropSignal::DragEntered);
+                    }
+                }
+            },
+            move |batch| {
+                if let Some(app) = app.upgrade() {
+                    app.add_batch(batch, &weak);
+                }
+            },
+        );
+
         window.show()?;
         Ok(window)
+    }
+
+    /// Adds the dropped items above the existing rows, in the order they were dropped.
+    fn add_batch(&self, batch: Vec<PathBuf>, window: &slint::Weak<MainWindow>) {
+        for (index, path) in batch.iter().enumerate() {
+            self.rows.insert(index, rows::row_for_path(path));
+        }
+        if let Some(window) = window.upgrade() {
+            window.set_status(format!("Dropped {} items", batch.len()).into());
+        }
     }
 
     /// Destroys the window with its preview image. Only the rows are kept.
