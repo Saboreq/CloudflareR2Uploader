@@ -1,5 +1,7 @@
 //! The Upload page, and dialogs in general.
 
+use std::cell::Cell;
+
 use super::*;
 use crate::{RowState, Upload, UploadRow};
 
@@ -79,6 +81,39 @@ impl SelfTest {
         })
         .await;
         self.shot("upload-running").await;
+
+        // Another bucket does not take over what is queued for this one.
+        let shell = window.global::<Shell>();
+        shell.invoke_select_bucket(1);
+        self.app
+            .add_paths(vec![self.file("for-another-bucket.txt", 10)]);
+        let waits = |name| {
+            self.row(name)
+                .detail
+                .contains("starts with the next upload")
+        };
+        self.until("a file for another bucket waits", || {
+            self.rows().len() == files.len() + 1 && waits("for-another-bucket.txt")
+        })
+        .await;
+        assert_eq!(
+            self.row("отчёт-за-год.docx").detail,
+            "assets/builds/отчёт-за-год.docx"
+        );
+        assert_eq!(page.get_destination(), "missing-bucket/assets/builds/");
+        self.app.show_error(
+            "A long message has to be readable to its end, because it is often the only place that \
+             says what happened and what to do about it.",
+        );
+        self.shot("upload-other-bucket").await;
+        page.invoke_remove(self.row("for-another-bucket.txt").id);
+        shell.invoke_select_bucket(0);
+        self.until("the first bucket is shown again", || {
+            self.rows().len() == files.len()
+                && page.get_destination() == "test-bucket/assets/builds/"
+        })
+        .await;
+
         page.set_dragging(true);
         self.shot("upload-running-drag").await;
         page.set_dragging(false);
@@ -95,6 +130,17 @@ impl SelfTest {
         })
         .await;
         self.shot("dialog-parts").await;
+        self.answer(2, "", false);
+
+        // A question that waits in a closed window is found again.
+        self.app.exit();
+        self.until("the exit asks about the parts", || {
+            self.dialog_is("Cancel the uploads?")
+        })
+        .await;
+        self.app.hide_window();
+        self.app.exit();
+        assert!(self.app.window().is_some());
         self.answer(2, "", false);
 
         // The queue goes on while the window is closed.
@@ -138,5 +184,153 @@ impl SelfTest {
         page.invoke_clear_completed();
         self.until("the list is empty again", || page.get_count() == 0)
             .await;
+        self.keyboard_and_sizes().await;
+        self.stopping_for_an_exit().await;
+    }
+
+    async fn keyboard_and_sizes(&self) {
+        let window = self.window();
+        let page = window.global::<Upload>();
+        self.check_names("the empty Upload page");
+        page.invoke_set_prefix("".into());
+        self.server.put("one.txt", "older");
+        let paths = ["one.txt", "two.txt"].map(|name| self.file(name, 50));
+        self.app.add_paths(paths.to_vec());
+        self.until("two files are in the queue", || self.rows().len() == 2)
+            .await;
+        self.check_names("the Upload page with files");
+
+        // Bucket, Settings, two tabs, Files, Folder, Edit.
+        self.tab(7).await;
+        self.shot("upload-keyboard").await;
+        self.press(Key::Return);
+        self.until("Enter opens the destination", || page.get_editing())
+            .await;
+        self.press(" ");
+        self.until("Space closes it again", || !page.get_editing())
+            .await;
+        self.tab(1).await;
+        self.press(Key::Return);
+        self.until(
+            "Enter on \"Upload all\" starts, and the question appears",
+            || self.dialog_is("This object already exists"),
+        )
+        .await;
+        // Tab stays inside the dialog: the close button, the box, three buttons, and around again.
+        self.tab(7).await;
+        self.press(Key::Escape);
+        self.until("Escape cancels like the close button", || {
+            !page.get_running() && self.row("one.txt").status == "Cancelled"
+        })
+        .await;
+        assert_eq!(self.server.object("one.txt").unwrap().data, "older");
+        page.invoke_retry(self.row("one.txt").id);
+        self.until("the question appears again", || {
+            self.dialog_is("This object already exists")
+        })
+        .await;
+        self.press(Key::Return);
+        self.until("Enter keeps both files", || {
+            !page.get_running() && self.server.object("one (1).txt").is_some()
+        })
+        .await;
+        assert_eq!(self.server.object("one.txt").unwrap().data, "older");
+
+        let size = window.window().size();
+        let scale = window.window().scale_factor();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(900.0, 560.0));
+        page.invoke_show_editor(true);
+        self.shot("upload-smallest-window").await;
+        // The same small window on a screen with 150%.
+        window
+            .window()
+            .set_size(slint::PhysicalSize::new(1350, 840));
+        let set_scale = |scale_factor: f32| {
+            let size = window.window().size().to_logical(scale_factor);
+            let event = WindowEvent::ScaleFactorChanged { scale_factor };
+            window.window().dispatch_event(event);
+            window
+                .window()
+                .dispatch_event(WindowEvent::Resized { size });
+        };
+        self.until("the window is larger", || {
+            window.window().size().width == 1350
+        })
+        .await;
+        pause(100).await;
+        set_scale(1.5);
+        self.shot("upload-scale-150").await;
+        set_scale(scale);
+        window.window().set_size(size);
+        page.invoke_show_editor(false);
+        page.invoke_clear_completed();
+        for row in self.rows() {
+            page.invoke_remove(row.id);
+        }
+        self.until("the list is empty", || page.get_count() == 0)
+            .await;
+    }
+
+    /// Everything an exit does before the app ends.
+    async fn stopping_for_an_exit(&self) {
+        let window = self.window();
+        let page = window.global::<Upload>();
+        let slow = |rules| Faults {
+            bytes_per_second: 3 << 20,
+            rules,
+        };
+        let late = Fault::Delay {
+            milliseconds: 6_000,
+        };
+        let abort_hangs = Rule::new("AbortMultipartUpload", late);
+        // The answer, faults, whether the app may end, and how many uploads stay unfinished in the bucket.
+        for (name, button, rules, ends, left) in [
+            ("going back", 2, vec![], false, 1),
+            ("keeping the parts", 0, vec![], true, 1),
+            ("discarding the parts", 1, vec![], true, 0),
+            ("a clean-up that hangs", 1, vec![abort_hangs], false, 1),
+        ] {
+            self.server.set_faults(slow(rules));
+            let before = self.server.unfinished_uploads();
+            let file = format!("{}.bin", name.replace(' ', "-"));
+            self.app.add_paths(vec![self.file(&file, 60 << 20)]);
+            self.until("the file is in the queue", || !self.rows().is_empty())
+                .await;
+            page.invoke_upload_all();
+            self.until("parts are uploaded", || self.row(&file).fraction > 0.2)
+                .await;
+            let limit = Duration::from_secs(if ends { 45 } else { 2 });
+            let normal = self.app.stop_timeout.replace(limit);
+            assert_eq!(normal, Duration::from_secs(45));
+            let result = Rc::new(Cell::new(None));
+            let (app, sink) = (self.app.clone(), result.clone());
+            self.app.spawn(async move {
+                sink.set(Some(app.stop_uploads_for_exit().await));
+            });
+            self.until("the exit asks", || self.dialog_is("Cancel the uploads?"))
+                .await;
+            self.answer(button, "", false);
+            if name.contains("hangs") {
+                let title = "The app is still finishing an upload";
+                self.until("the app says that it stays open", || self.dialog_is(title))
+                    .await;
+                self.answer(-1, "", false);
+            }
+            self.until(name, || result.get() == Some(ends)).await;
+            assert_eq!(self.app.upload.queue.is_running(), !ends);
+            assert_eq!(self.server.unfinished_uploads() - before, left, "{name}");
+            self.app.stop_timeout.set(normal);
+            if button == 2 {
+                self.app.upload.queue.stop(false);
+            }
+            self.until("the queue has ended", || !page.get_running())
+                .await;
+            page.invoke_remove(self.row(&file).id);
+            self.until("the list is empty", || page.get_count() == 0)
+                .await;
+        }
+        self.server.set_faults(Faults::default());
     }
 }

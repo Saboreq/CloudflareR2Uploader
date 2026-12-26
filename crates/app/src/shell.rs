@@ -6,7 +6,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tokio_util::sync::CancellationToken;
 use uploader_core::text;
 
-use crate::{ConnectionState, MainWindow, Page, Shell, app::App, settings::Section};
+use crate::{
+    ConnectionState, MainWindow, Names, Page, Shell, app::App, settings::Section, upload::shorten,
+};
 
 pub struct State {
     page: Cell<Page>,
@@ -38,6 +40,9 @@ fn account(id: &str) -> String {
 
 impl App {
     pub fn connect_shell(self: &Rc<Self>, window: &MainWindow) {
+        window
+            .global::<Names>()
+            .on_shorten(|stem, tail, fraction| shorten(&stem, &tail, fraction).into());
         let shell = window.global::<Shell>();
         shell.set_title(concat!("Cloudflare R2 Uploader ", env!("CARGO_PKG_VERSION")).into());
         shell.set_page(self.shell.page.get());

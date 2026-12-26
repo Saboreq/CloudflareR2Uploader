@@ -16,7 +16,11 @@ use std::{
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 use uploader_core::{
-    logging::Log, object_key, paths, settings::Settings, text, time, upload_state::UploadStateStore,
+    logging::Log,
+    object_key, paths,
+    settings::{OverwriteBehavior, Settings},
+    text, time,
+    upload_state::UploadStateStore,
 };
 
 use crate::{
@@ -77,8 +81,9 @@ pub struct Item {
     pub error_code: String,
     pub technical: String,
     pub public_url: Option<String>,
-    /// The bucket the file went to, or is going to.
+    /// The bucket the file went to, or is going to, and its profile.
     pub bucket: String,
+    pub profile: String,
     pub elapsed: Duration,
 }
 
@@ -185,6 +190,10 @@ struct Run {
     number: u64,
     cancel: CancellationToken,
     stopping: bool,
+    /// A run uploads only files for this profile. Others wait for a run of their own.
+    profile: String,
+    /// May change during a run, and then applies to the files that follow.
+    overwrite: OverwriteBehavior,
 }
 
 struct State {
@@ -301,6 +310,7 @@ impl Queue {
                     technical: String::new(),
                     public_url: None,
                     bucket: settings.active_profile().bucket_name.clone(),
+                    profile: settings.active_profile().id.clone(),
                     elapsed: Duration::ZERO,
                 },
                 cancel: None,
@@ -323,18 +333,31 @@ impl Queue {
             .map(object_key::normalize)
             .filter(|name| !name.is_empty() && state.entries.len() == 1);
         let State {
-            entries, changed, ..
+            entries,
+            changed,
+            run,
+            ..
         } = &mut *state;
+        let profile = settings.active_profile();
+        if let Some(run) = run
+            && run.profile == profile.id
+        {
+            run.overwrite = settings.overwrite_behavior();
+        }
         for entry in entries {
             let item = &mut entry.item;
-            if item.status != Status::Queued {
+            // While uploads are running, another bucket must not take over files that were queued for the
+            // first one.
+            let is_elsewhere = run.is_some() && item.profile != profile.id;
+            if item.status != Status::Queued || is_elsewhere {
                 continue;
             }
             item.key = match &name {
                 Some(name) => object_key::combine(&settings.key_prefix, name),
                 None => destination(&item.relative, settings),
             };
-            item.bucket = settings.active_profile().bucket_name.clone();
+            item.bucket = profile.bucket_name.clone();
+            item.profile = profile.id.clone();
             changed.insert(item.id);
         }
         drop(state);
@@ -397,6 +420,11 @@ impl Queue {
         self.lock().run.is_some()
     }
 
+    /// The profile whose files are being uploaded.
+    pub fn running_profile(&self) -> Option<String> {
+        self.lock().run.as_ref().map(|run| run.profile.clone())
+    }
+
     pub fn is_paused(&self) -> bool {
         *self.0.paused.borrow()
     }
@@ -417,6 +445,8 @@ impl Queue {
                 number,
                 cancel: cancel.clone(),
                 stopping: false,
+                profile: settings.active_profile().id.clone(),
+                overwrite: settings.overwrite_behavior(),
             });
             state.run_time = Duration::ZERO;
             state.run_started = Some(Instant::now());
@@ -424,7 +454,7 @@ impl Queue {
             self.0.paused.send_replace(false);
             self.0.running.send_replace(true);
         }
-        let uploader = Uploader {
+        let mut uploader = Uploader {
             connection,
             options: Options::from(settings),
             states: self.0.states.clone(),
@@ -436,7 +466,7 @@ impl Queue {
             let _guard = RunGuard(queue.clone(), number);
             loop {
                 queue.wait_while_paused(&cancel).await;
-                let Some((id, file, key, control)) = queue.take_next(&cancel) else {
+                let Some((id, file, key, control)) = queue.take_next(&cancel, &mut uploader) else {
                     break;
                 };
                 queue.upload_one(&uploader, id, file, key, control).await;
@@ -449,9 +479,15 @@ impl Queue {
     fn take_next(
         &self,
         cancel: &CancellationToken,
+        uploader: &mut Uploader,
     ) -> Option<(ItemId, LocalFile, String, Control)> {
         let mut state = self.lock();
-        let next = |entry: &&mut Entry| entry.item.status == Status::Queued;
+        let run = state.run.as_ref()?;
+        uploader.options.overwrite = run.overwrite;
+        let profile = run.profile.clone();
+        let next = |entry: &&mut Entry| {
+            entry.item.status == Status::Queued && entry.item.profile == profile
+        };
         let entry = match state.entries.iter_mut().find(next) {
             Some(entry) if !cancel.is_cancelled() => entry,
             // In the same step as the search, so that a file added now finds the queue stopped.
@@ -609,6 +645,8 @@ impl Queue {
                 } else {
                     "This file will finish first".to_owned()
                 };
+            }
+            if item.status.is_active() {
                 changed.insert(item.id);
             }
         }

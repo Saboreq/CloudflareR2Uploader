@@ -55,6 +55,8 @@ export struct SettingsValues {
 
 export global SettingsForm {
     in-out property <SettingsSection> section;
+    // Counts how often Rust chose the section. What had the keyboard may be gone then.
+    in property <int> focus-request;
     in-out property <SettingsValues> values;
     in-out property <string> access-key-id;
     in-out property <string> secret-access-key;
@@ -183,8 +185,43 @@ component Line inherits HorizontalLayout {
     }
 }
 
+// Where the control with the keyboard is, so that it can be scrolled into view.
+global FocusedControl {
+    out property <length> top;
+    out property <length> control-height;
+    out property <int> changes;
+    public function show(top: length, control-height: length) {
+        root.top = top;
+        root.control-height = control-height;
+        root.changes += 1;
+    }
+}
+
+component Action inherits Button {
+    layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component Choice inherits ComboBox {
+    layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
+}
+
 component Field inherits TextField {
     layer: 1;
+    changed focused => {
+        if self.focused {
+            FocusedControl.show(self.absolute-position.y, self.height);
+        }
+    }
     edited => {
         SettingsForm.edited();
     }
@@ -210,6 +247,11 @@ component Switch inherits VerticalLayout {
         checked: root.checked;
         enabled: root.enabled;
         layer: 1;
+        changed focused => {
+            if self.focused {
+                FocusedControl.show(self.absolute-position.y, self.height);
+            }
+        }
         toggled(on) => {
             root.toggled(on);
             SettingsForm.edited();
@@ -496,6 +538,11 @@ component BucketsSection inherits VerticalLayout {
                     height: 100%;
                     label: bucket.name + (index == SettingsForm.bucket ? ", selected" : "") + (bucket.in-use ? ", in use" : "");
                     layer: 1;
+                    changed focused => {
+                        if self.focused {
+                            FocusedControl.show(self.absolute-position.y, self.height);
+                        }
+                    }
                     clicked => {
                         SettingsForm.select-bucket(index);
                     }
@@ -518,21 +565,19 @@ component BucketsSection inherits VerticalLayout {
         alignment: start;
         spacing: 8px;
 
-        Button {
+        Action {
             text: "Add bucket";
             icon: Icons.plus;
             kind: ButtonKind.primary;
-            layer: 1;
             clicked => {
                 SettingsForm.add-bucket();
             }
         }
 
-        if SettingsForm.buckets.length > 1: Button {
+        if SettingsForm.buckets.length > 1: Action {
             text: "Remove";
             icon: Icons.trash;
             kind: ButtonKind.danger;
-            layer: 1;
             clicked => {
                 SettingsForm.remove-bucket();
             }
@@ -553,12 +598,11 @@ component ConnectionSection inherits VerticalLayout {
     if SettingsForm.buckets.length > 1: Line {
         text: "Bucket profile";
 
-        ComboBox {
+        Choice {
             label: "Bucket profile";
             icon: Icons.bucket;
             model: SettingsForm.bucket-names;
             current: SettingsForm.bucket;
-            layer: 1;
             selected(index) => {
                 SettingsForm.select-bucket(index);
             }
@@ -605,12 +649,11 @@ component ConnectionSection inherits VerticalLayout {
             text <=> SettingsForm.secret-access-key;
         }
 
-        Button {
+        Action {
             text: SettingsForm.secret-shown ? "Hide" : "Show";
             icon: SettingsForm.secret-shown ? Icons.eye-off : Icons.eye;
             tip: SettingsForm.secret-shown ? "Hide the secret access key" : "Show the secret access key";
             control-height: Theme.input-height;
-            layer: 1;
             clicked => {
                 SettingsForm.secret-shown = !SettingsForm.secret-shown;
             }
@@ -669,12 +712,11 @@ component ConnectionSection inherits VerticalLayout {
     Line {
         text: "Temporary link expiry";
 
-        ComboBox {
+        Choice {
             width: 180px;
             label: "Temporary link expiry";
             model: SettingsForm.expiry-choices;
             current: SettingsForm.values.link-expiry;
-            layer: 1;
             selected(index) => {
                 SettingsForm.values.link-expiry = index;
                 SettingsForm.edited();
@@ -730,11 +772,10 @@ component ConnectionSection inherits VerticalLayout {
     }
 
     if SettingsForm.has-credentials: Line {
-        Button {
+        Action {
             text: "Forget credentials";
             icon: Icons.trash;
             kind: ButtonKind.danger;
-            layer: 1;
             clicked => {
                 SettingsForm.forget-credentials();
             }
@@ -759,12 +800,11 @@ component TransfersSection inherits VerticalLayout {
     Line {
         text: "Parallel parts";
 
-        ComboBox {
+        Choice {
             width: 130px;
             label: "Parallel parts";
             model: ["1", "2", "3", "4", "5", "6", "7", "8"];
             current: SettingsForm.values.parallel-parts;
-            layer: 1;
             selected(index) => {
                 SettingsForm.values.parallel-parts = index;
                 SettingsForm.edited();
@@ -811,7 +851,7 @@ component TransfersSection inherits VerticalLayout {
     Line {
         text: "Retries on failure";
 
-        ComboBox {
+        Choice {
             width: 130px;
             label: "Retries on failure";
             model: [
@@ -819,7 +859,6 @@ component TransfersSection inherits VerticalLayout {
                 "6 attempts", "7 attempts", "8 attempts", "9 attempts", "10 attempts",
             ];
             current: SettingsForm.values.retries;
-            layer: 1;
             selected(index) => {
                 SettingsForm.values.retries = index;
                 SettingsForm.edited();
@@ -1067,29 +1106,26 @@ component UpdatesSection inherits VerticalLayout {
                 alignment: start;
                 spacing: 8px;
 
-                if SettingsForm.can-install: Button {
+                if SettingsForm.can-install: Action {
                     text: "Install and restart";
                     kind: ButtonKind.primary;
-                    layer: 1;
                     clicked => {
                         SettingsForm.install-update();
                     }
                 }
 
-                if SettingsForm.can-download: Button {
+                if SettingsForm.can-download: Action {
                     text: "Download";
                     icon: Icons.download;
                     kind: ButtonKind.primary;
-                    layer: 1;
                     clicked => {
                         SettingsForm.download-update();
                     }
                 }
 
-                if SettingsForm.can-check: Button {
+                if SettingsForm.can-check: Action {
                     text: "Check for updates";
                     icon: Icons.refresh;
-                    layer: 1;
                     clicked => {
                         SettingsForm.check-for-updates();
                     }
@@ -1112,11 +1148,10 @@ component AboutSection inherits VerticalLayout {
     HorizontalLayout {
         alignment: start;
 
-        Button {
+        Action {
             text: "Repository";
             icon: Icons.external-link;
             tip: "Open the source code on GitHub";
-            layer: 1;
             clicked => {
                 SettingsForm.open-repository();
             }
@@ -1159,19 +1194,17 @@ component AboutSection inherits VerticalLayout {
         alignment: start;
         spacing: 8px;
 
-        Button {
+        Action {
             text: "Open logs";
             icon: Icons.folder;
-            layer: 1;
             clicked => {
                 SettingsForm.open-logs();
             }
         }
 
-        Button {
+        Action {
             text: "Open data folder";
             icon: Icons.folder;
-            layer: 1;
             clicked => {
                 SettingsForm.open-data();
             }
@@ -1227,6 +1260,14 @@ export component SettingsPage inherits Rectangle {
         }
     }
 
+    property <int> focus-request: SettingsForm.focus-request;
+
+    changed focus-request => {
+        if root.top == 1 {
+            scope.focus();
+        }
+    }
+
     init => {
         scope.focus();
     }
@@ -1239,6 +1280,8 @@ export component SettingsPage inherits Rectangle {
     }
 
     scope := FocusScope {
+        // It has nothing to show for it.
+        focus-on-tab-navigation: false;
         key-pressed(event) => {
             if root.top != 1 {
                 return reject;
@@ -1390,6 +1433,16 @@ export component SettingsPage inherits Rectangle {
                         property <SettingsSection> section: SettingsForm.section;
                         changed section => {
                             self.content-y = 0px;
+                        }
+
+                        property <int> focus-changes: FocusedControl.changes;
+                        changed focus-changes => {
+                            // Leaves a little of what is next to it visible.
+                            if FocusedControl.top < self.absolute-position.y + 16px {
+                                self.content-y = min(0px, self.content-y + self.absolute-position.y + 16px - FocusedControl.top);
+                            } else if FocusedControl.top + FocusedControl.control-height > self.absolute-position.y + self.visible-height - 16px {
+                                self.content-y -= FocusedControl.top + FocusedControl.control-height - self.absolute-position.y - self.visible-height + 16px;
+                            }
                         }
 
                         content := VerticalLayout {

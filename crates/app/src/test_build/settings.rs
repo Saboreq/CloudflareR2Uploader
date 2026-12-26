@@ -5,7 +5,6 @@ use crate::{
     ConnectionState, ConnectionTest, Layers, SettingsForm, SettingsSection, SettingsValues,
     updates::Progress,
 };
-use slint::platform::{Key, WindowEvent};
 
 impl SelfTest {
     /// Changes a value like the controls do.
@@ -16,14 +15,6 @@ impl SelfTest {
         change(&mut values);
         form.set_values(values);
         form.invoke_edited();
-    }
-
-    fn press(&self, key: impl Into<slint::SharedString>) {
-        let text = key.into();
-        let window = self.window();
-        let window = window.window();
-        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-        window.dispatch_event(WindowEvent::KeyReleased { text });
     }
 
     fn settings_are_open(&self) -> bool {
@@ -53,14 +44,13 @@ impl SelfTest {
         ] {
             self.app.open_settings(section);
             self.shot(&format!("settings-{name}")).await;
+            self.check_names(&format!("Settings, {name}"));
         }
 
         // What is typed arrives in Rust, and what Rust changes arrives in the field that was typed into.
         self.app.open_settings(SettingsSection::Buckets);
         pause(100).await;
-        for _ in 0..11 {
-            self.press(Key::Tab);
-        }
+        self.tab(11).await;
         self.press("x");
         self.until("typing changes the name of the bucket", || {
             form.get_values().bucket_name == "x" && form.get_can_save()
@@ -75,6 +65,11 @@ impl SelfTest {
         .await;
         let edited = form.get_values().bucket_name;
         self.shot("settings-buckets-edited").await;
+
+        // The rest of the way through the longest section, with the arrow keys for the choices
+        self.app.open_settings(SettingsSection::Application);
+        pause(100).await;
+        self.tab(20).await;
 
         // Unsaved changes survive a closed window, and are not lost without a question.
         self.app.hide_window();
@@ -115,6 +110,7 @@ impl SelfTest {
         assert_eq!(form.get_test(), ConnectionTest::Failed);
         self.shot("settings-connection-errors").await;
         self.small_shot("settings-small").await;
+        self.shot("settings-scrolled").await;
         self.app.open_settings(SettingsSection::Transfers);
         self.edit(|values| {
             values.threshold = "2".into();

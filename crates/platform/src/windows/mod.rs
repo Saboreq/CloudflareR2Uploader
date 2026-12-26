@@ -5,6 +5,8 @@ pub mod drop_target;
 mod folders;
 mod instance;
 pub mod locale;
+#[cfg(feature = "test-build")]
+pub mod memory;
 pub mod shell;
 pub mod signature;
 pub mod startup;

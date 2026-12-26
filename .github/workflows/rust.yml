@@ -54,7 +54,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
       - name: Release build
         run: |
-          cargo build --workspace --release --locked
+          # One package at a time, because Cargo combines the features of packages that are built together.
+          cargo build -p uploader-app --release --locked
+          if ($LASTEXITCODE) { throw 'The build failed.' }
+          cargo build -p fake-r2 --release --locked
           if ($LASTEXITCODE) { throw 'The build failed.' }
           New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item target/release/*.exe package
@@ -74,12 +77,22 @@ jobs:
             if ($normal.Contains($marker)) { throw "The normal program contains $marker." }
             if (-not $test.Contains($marker)) { throw "$marker proves nothing, because the test program lacks it too." }
           }
+          # The OpenGL renderer would be preferred, and needs far more memory.
+          if ((cargo tree -p uploader-app -e normal --locked | Out-String) -match 'femtovg|glutin') { throw 'The OpenGL renderer is part of the program.' }
+          if ($normal.IndexOf('opengl32', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'The program uses OpenGL.' }
           $env:R2_TEST_DATA = "$PWD/target/must-stay-empty"
           New-Item -ItemType Directory $env:R2_TEST_DATA | Out-Null
-          $app = Start-Process package/CloudflareR2Uploader.exe '--background' -PassThru
-          Start-Sleep 5
-          if ($app.HasExited) { throw "The normal program ended with code $($app.ExitCode)." }
-          $app.Kill()
+          foreach ($launch in '--background', '--show') {
+            $app = Start-Process package/CloudflareR2Uploader.exe $launch -PassThru
+            Start-Sleep 8
+            if ($app.HasExited) { throw "The normal program ended with code $($app.ExitCode)." }
+            $app.Refresh()
+            $megabytes = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+            "Private memory with ${launch}: $megabytes MB"
+            if ($megabytes -gt 80) { throw 'The program uses more memory than version 1.x.' }
+            $app.Kill()
+            $app.WaitForExit()
+          }
           if (Get-ChildItem $env:R2_TEST_DATA) { throw 'The normal program used the test folder.' }
       - name: Use the app and save screenshots
         run: |

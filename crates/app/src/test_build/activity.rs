@@ -165,6 +165,9 @@ impl SelfTest {
         assert_eq!(page.get_errors(), 2);
         assert_eq!(page.get_events(), "12 events");
         self.shot("activity").await;
+        self.check_names("Activity");
+        self.tab(18).await;
+        self.shot("activity-focus").await;
 
         let failed = self.activity_rows();
         let failed = failed.iter().find(|row| row.outcome == "Failed").unwrap();

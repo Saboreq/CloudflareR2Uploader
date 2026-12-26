@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use slint::{ComponentHandle, Model, ModelRc, Timer, VecModel};
 
-use crate::{MainWindow, Toast, Toasts, app::App};
+use crate::{MainWindow, Toast, ToastKind, Toasts, app::App};
 
 const MOST: usize = 4;
 
@@ -27,14 +27,19 @@ impl App {
     }
 
     pub fn show_success(self: &Rc<Self>, text: impl Into<String>) {
-        self.show_toast(text.into(), false, Duration::from_secs(4));
+        self.show_toast(text.into(), ToastKind::Success, Duration::from_secs(4));
+    }
+
+    /// For something that is neither a success nor an error.
+    pub fn show_info(self: &Rc<Self>, text: impl Into<String>) {
+        self.show_toast(text.into(), ToastKind::Info, Duration::from_secs(4));
     }
 
     pub fn show_error(self: &Rc<Self>, text: impl Into<String>) {
-        self.show_toast(text.into(), true, Duration::from_secs(9));
+        self.show_toast(text.into(), ToastKind::Error, Duration::from_secs(9));
     }
 
-    fn show_toast(self: &Rc<Self>, text: String, is_error: bool, time: Duration) {
+    fn show_toast(self: &Rc<Self>, text: String, kind: ToastKind, time: Duration) {
         let state = &self.toasts;
         let id = state.next_id.get();
         state.next_id.set(id + 1);
@@ -44,7 +49,7 @@ impl App {
         state.items.push(Toast {
             id,
             text: text.into(),
-            is_error,
+            kind,
         });
         let app = Rc::downgrade(self);
         Timer::single_shot(time, move || {

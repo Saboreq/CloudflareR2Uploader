@@ -210,7 +210,9 @@ impl App {
     fn show_section(&self, section: Section) {
         self.settings_page.section.set(section);
         if let Some(window) = self.window() {
-            window.global::<SettingsForm>().set_section(section);
+            let form = window.global::<SettingsForm>();
+            form.set_section(section);
+            form.set_focus_request(form.get_focus_request() + 1);
         }
     }
 

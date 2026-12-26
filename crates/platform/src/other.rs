@@ -70,6 +70,10 @@ pub mod clipboard {
 pub mod dialogs {
     use std::path::PathBuf;
 
+    pub fn show_error(title: &str, text: &str) {
+        eprintln!("{title}: {text}");
+    }
+
     pub fn pick_files(_: isize, _: &str) -> Vec<PathBuf> {
         Vec::new()
     }
@@ -123,6 +127,13 @@ pub mod locale {
 
     pub fn weekday(date: NaiveDate) -> String {
         date.format("%A").to_string()
+    }
+}
+
+#[cfg(feature = "test-build")]
+pub mod memory {
+    pub fn private_bytes() -> u64 {
+        0
     }
 }
 

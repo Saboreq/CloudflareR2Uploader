@@ -44,6 +44,12 @@ pub struct State {
     shown: Rc<VecModel<DialogData>>,
 }
 
+impl State {
+    pub fn is_empty(&self) -> bool {
+        self.waiting.borrow().is_empty()
+    }
+}
+
 impl Dialog {
     pub fn new(title: impl Into<String>, message: impl Into<String>) -> Self {
         let data = DialogData {
@@ -169,6 +175,21 @@ impl App {
         }
     }
 
+    /// Shows a message as soon as the window is open, but does not open it for this.
+    pub fn tell(&self, dialog: Dialog) {
+        let state = &self.dialogs;
+        let id = state.next_id.get();
+        state.next_id.set(id + 1);
+        let reply = oneshot::channel().0;
+        let mut waiting = state.waiting.borrow_mut();
+        waiting.push_back(Waiting { id, dialog, reply });
+        let is_first = waiting.len() == 1;
+        drop(waiting);
+        if is_first {
+            self.show_first_dialog();
+        }
+    }
+
     fn show_first_dialog(&self) {
         let data = {
             let waiting = self.dialogs.waiting.borrow();
@@ -190,13 +211,13 @@ impl App {
         self.check_dialog(&text);
     }
 
+    fn problem_with(&self, text: &str) -> Option<String> {
+        let waiting = self.dialogs.waiting.borrow();
+        waiting.front()?.dialog.check.as_ref()?(text)
+    }
+
     fn check_dialog(&self, text: &str) {
-        let error = {
-            let waiting = self.dialogs.waiting.borrow();
-            waiting
-                .front()
-                .and_then(|waiting| waiting.dialog.check.as_ref()?(text))
-        };
+        let error = self.problem_with(text);
         if let Some(window) = self.window() {
             let error = error.unwrap_or_default();
             window.global::<Dialogs>().set_error(error.into());
@@ -204,6 +225,13 @@ impl App {
     }
 
     fn dialog_closed(&self, reply: Option<Reply>) {
+        if let Some(reply) = &reply
+            && reply.button == 0
+            && self.problem_with(&reply.text).is_some()
+        {
+            // The button is off, but there may be other ways to press it.
+            return;
+        }
         let first = self.dialogs.waiting.borrow_mut().pop_front();
         self.show_first_dialog();
         if let Some(first) = first {

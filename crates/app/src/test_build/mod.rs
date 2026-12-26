@@ -15,7 +15,11 @@ use fake_r2::{
     ACCESS_KEY, BUCKET, FakeR2, SECRET_KEY,
     faults::{Fault, Faults, Rule},
 };
-use slint::{ComponentHandle, Model, Timer};
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use slint::{
+    ComponentHandle, Model, Timer,
+    platform::{Key, WindowEvent},
+};
 use uploader_core::{
     credentials::{CredentialSet, Credentials},
     logging::Log,
@@ -116,7 +120,7 @@ pub fn start(app: &Rc<App>) {
         fs::create_dir_all(&test.folder).unwrap();
         test.run().await;
         test.say("Everything worked.");
-        let _ = slint::quit_event_loop();
+        test.app.exit();
     });
 }
 
@@ -161,6 +165,82 @@ impl SelfTest {
         self.say(&format!("ok: {what}"));
     }
 
+    fn press(&self, key: impl Into<slint::SharedString>) {
+        let text = key.into();
+        let window = self.window();
+        let pressed = WindowEvent::KeyPressed { text: text.clone() };
+        window.window().dispatch_event(pressed);
+        window
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn snapshot(&self) -> Vec<u8> {
+        self.window()
+            .window()
+            .take_snapshot()
+            .unwrap()
+            .as_bytes()
+            .to_vec()
+    }
+
+    /// The old app needed 81 MB in both states. The bucket of the fake server is part of this process, so
+    /// call this only while it holds little.
+    async fn check_memory(&self, state: &str) {
+        pause(3000).await;
+        let megabytes = uploader_platform::memory::private_bytes() as f64 / (1024.0 * 1024.0);
+        self.say(&format!("Private memory {state}: {megabytes:.1} MB"));
+        assert!(megabytes < 80.0, "{state}");
+        #[cfg(windows)]
+        assert!(megabytes > 1.0, "the memory could not be read");
+    }
+
+    /// Fails for controls that a screen reader could only call "button".
+    fn check_names(&self, page: &str) {
+        let window = self.window();
+        let needs_name = |element: &ElementHandle| {
+            matches!(
+                element.accessible_role(),
+                Some(
+                    AccessibleRole::Button
+                        | AccessibleRole::Checkbox
+                        | AccessibleRole::Combobox
+                        | AccessibleRole::Switch
+                        | AccessibleRole::Tab
+                        | AccessibleRole::TextInput
+                )
+            )
+        };
+        let query = ElementQuery::from_root(&window).match_descendants();
+        let found = query.match_predicate(needs_name).find_all();
+        let name = |element: &ElementHandle| {
+            let label = element.accessible_label().unwrap_or_default();
+            (element.accessible_role(), label.to_string())
+        };
+        let names: Vec<_> = found.iter().map(name).collect();
+        let unnamed: Vec<_> = names.iter().filter(|(_, name)| name.is_empty()).collect();
+        assert!(unnamed.is_empty(), "{page}: {unnamed:?} of {names:?}");
+        assert!(names.len() > 4, "{page}: found only {names:?}");
+        self.say(&format!(
+            "ok: {} controls have names on {page}",
+            names.len()
+        ));
+    }
+
+    /// Presses Tab and checks that something visible changes each time.
+    async fn tab(&self, times: usize) {
+        for index in 0..times {
+            let before = self.snapshot();
+            self.press(Key::Tab);
+            pause(30).await;
+            assert!(
+                before != self.snapshot(),
+                "nothing shows the focus after Tab {}",
+                index + 1
+            );
+        }
+    }
+
     async fn shot(&self, name: &str) {
         pause(150).await;
         let window = self.window();
@@ -183,6 +263,7 @@ impl SelfTest {
         let smallest = slint::LogicalSize::new(900.0, 560.0);
         window.window().set_size(smallest);
         self.shot(name).await;
+        self.tab(30).await;
         window.window().set_size(before);
         pause(150).await;
     }
@@ -212,6 +293,10 @@ impl SelfTest {
             self.window().global::<Shell>().get_connection_text() == "Connected"
         })
         .await;
+        self.check_memory("with the window open").await;
+        self.app.hide_window();
+        self.check_memory("in the tray").await;
+        self.app.show_window();
         if wants("upload") {
             self.upload_page().await;
         }

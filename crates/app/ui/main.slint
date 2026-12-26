@@ -1,9 +1,9 @@
 import { Theme, Layers } from "theme.slint";
 import { Icons } from "icons.slint";
 import {
-    Icon, IconButton, Button, ButtonKind, ComboBox, Label, Clickable, CountPill
+    Icon, IconButton, Button, ButtonKind, ComboBox, Label, Clickable, CountPill, Names
 } from "controls.slint";
-import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, DialogData, DialogButton } from "dialogs.slint";
+import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, ToastKind, DialogData, DialogButton } from "dialogs.slint";
 import { UploadPage, Upload, UploadRow, RowState } from "upload.slint";
 import { FilesPage, Files } from "files.slint";
 import { ActivityPage, Activity, ActivityRow, ActivityField, ActivityKind, ActivityTone } from "activity.slint";
@@ -22,7 +22,7 @@ import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Medium.ttf";
 import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-SemiBold.ttf";
 import "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Bold.ttf";
 
-export { Theme, Layers, Dialogs, Toasts, Toast, DialogData, DialogButton, Upload, UploadRow, RowState, ButtonKind }
+export { Names, Theme, Layers, Dialogs, Toasts, Toast, ToastKind, DialogData, DialogButton, Upload, UploadRow, RowState, ButtonKind }
 
 export enum Page { upload, files, activity }
 
@@ -310,7 +310,8 @@ export component MainWindow inherits Window {
         x: root.width - self.width - 16px;
         y: 0px;
         width: min(380px, root.width - 32px);
-        height: root.height - 60px;
+        // Above the buttons at the bottom of the settings.
+        height: root.height - 60px - (Layers.settings ? max(24px, (root.height - 690px) / 2) : 0px);
     }
 
     for data in Dialogs.shown: DialogLayer {

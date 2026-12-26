@@ -33,12 +33,13 @@ Settings
 - "Forget credentials" has a button. 1.x had the function, but no way to reach it.
 - Editing the connection removes the result of the last test.
 - A link expiry that is not in the list, from an edited file, is offered as well and kept.
+- A control that gets the keyboard is scrolled into view.
 - Save is off while something is wrong, and the section with the problem is marked.
 - The dot next to Updates appears only when there is an update. In 1.x it was always there.
 
 ## Applying settings
 
-- Only a change of the bucket in use or of its credentials starts the connection, the destination and the Files page again.
+- Only a change of the bucket in use or of its credentials checks the connection and loads the Files page again. The destination on the Upload page always goes back to the settings.
 - If the settings cannot be written, the credentials on the disk are left alone too, because they belong to the old settings.
 - Turning off "Save credentials" also clears the state "credentials could not be read". Turning it on again would have failed after that.
 - Credentials of a removed bucket no longer come back when an unreadable credential file becomes readable.
@@ -55,5 +56,4 @@ Settings
 ## Not finished
 
 - The text of a secret inside a field of the window cannot be zeroed, only released. The app's own copies are zeroed.
-- A focused control outside the visible part of a long section is not scrolled into view. Page Up and Page Down scroll.
 - "Start minimised to the tray" is saved, but the start of the app does not use it yet (Milestone 6).
