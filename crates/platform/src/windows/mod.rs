@@ -5,6 +5,7 @@ pub mod drop_target;
 mod folders;
 mod instance;
 pub mod locale;
+pub mod pdf;
 pub mod shell;
 pub mod signature;
 pub mod startup;
