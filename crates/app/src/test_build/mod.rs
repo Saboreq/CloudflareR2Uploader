@@ -29,6 +29,7 @@ use crate::{MainWindow, Page, Setup, Shell, Theme, app::App};
 mod activity;
 mod files;
 mod settings;
+mod tray;
 mod upload;
 
 const DATA: &str = "R2_TEST_DATA";
@@ -214,6 +215,10 @@ impl SelfTest {
         }
         if wants("settings") {
             self.settings_page().await;
+        }
+        if wants("tray") {
+            self.app.show_page(Page::Upload);
+            self.tray_page().await;
         }
     }
 }

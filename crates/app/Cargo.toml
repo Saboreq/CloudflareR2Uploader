@@ -13,7 +13,7 @@ path = "src/main.rs"
 [features]
 # A separate program for tests. It takes its data folder and instance name from the environment, accepts
 # http://127.0.0.1 as an endpoint, and can save screenshots. Never part of a release.
-test-build = ["dep:fake-r2", "dep:png", "uploader-r2/test-build"]
+test-build = ["dep:fake-r2", "dep:png", "uploader-platform/test-build", "uploader-r2/test-build"]
 
 [dependencies]
 fake-r2 = { workspace = true, optional = true }

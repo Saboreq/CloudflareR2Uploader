@@ -1,13 +1,19 @@
 //! Files that are dragged onto the window.
 
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use slint::{
     ComponentHandle,
-    winit_030::{EventResult, WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle},
+    winit_030::{
+        EventResult, WinitWindowAccessor,
+        winit::{event::WindowEvent, raw_window_handle::HasWindowHandle},
+    },
 };
 
-use crate::{MainWindow, Upload, app::on_ui};
+use crate::{
+    MainWindow, Upload,
+    app::{App, on_ui},
+};
 
 /// The native handle of the window, if it exists already.
 pub fn handle(window: &MainWindow) -> Option<isize> {
@@ -23,12 +29,24 @@ fn native_handle(window: &slint::winit_030::winit::window::Window) -> isize {
     }
 }
 
-pub fn accept(window: &MainWindow) {
+pub fn accept(window: &MainWindow, app: &Rc<App>) {
     // The native window does not exist yet. Its first event is the first chance to set it up, and comes
     // before anything can be dropped.
     let is_ready = Cell::new(false);
     let weak = window.as_weak();
-    window.window().on_winit_window_event(move |window, _| {
+    let was_minimized = Cell::new(false);
+    let app = Rc::downgrade(app);
+    window.window().on_winit_window_event(move |window, event| {
+        // Windows reports minimising as a change of the size.
+        if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
+            if let Some(app) = app.upgrade() {
+                app.keep_placement(window);
+            }
+            let is_minimized = window.is_minimized();
+            if was_minimized.replace(is_minimized) != is_minimized {
+                on_ui(|app| app.window_minimized_or_restored());
+            }
+        }
         if !is_ready.get()
             && let Some(handle) = window.with_winit_window(native_handle)
         {

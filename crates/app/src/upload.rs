@@ -93,6 +93,7 @@ impl State {
         };
         let (history, history_log) = (history.clone(), log.clone());
         let on_finished = move |item: Item| {
+            crate::notifications::count(&item);
             let record = history.record(record(&item), &history_log);
             on_ui(move |app| app.activity_recorded(&record));
         };
@@ -443,7 +444,7 @@ impl App {
         });
     }
 
-    fn start_uploads(self: &Rc<Self>) {
+    pub fn start_uploads(self: &Rc<Self>) {
         let queue = &self.upload.queue;
         if queue.is_running() {
             // New files join the current run.

@@ -23,8 +23,8 @@ use uploader_platform::{CredentialFile, Launch, LoadError};
 use uploader_r2::{client::Connection, error::Error};
 
 use crate::{
-    Layers, MainWindow, Theme as Colors, Tray, activity, dialogs, files, settings, shell, toasts,
-    updates, upload,
+    Layers, MainWindow, Theme as Colors, activity, dialogs, files, notifications, settings, shell,
+    toasts, tray, updates, upload,
 };
 
 thread_local! {
@@ -44,7 +44,6 @@ pub fn on_ui(action: impl FnOnce(Rc<App>) + Send + 'static) {
 const STOP_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub struct App {
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub paths: AppPaths,
     pub log: Arc<Log>,
     pub history: Arc<History>,
@@ -61,7 +60,8 @@ pub struct App {
     /// Changes whenever another bucket is chosen. A result that was asked for earlier is dropped.
     generation: Cell<u64>,
     window: RefCell<Option<MainWindow>>,
-    tray: RefCell<Option<Tray>>,
+    pub tray: tray::State,
+    pub notifications: notifications::State,
     exiting: Cell<bool>,
     pub dialogs: dialogs::State,
     pub toasts: toasts::State,
@@ -89,6 +89,10 @@ impl App {
         log_panics(log.clone());
 
         let credential_file = CredentialFile::new(paths.credentials_file());
+        if settings.forget_credentials_on_exit {
+            // Whatever is there was left behind by a crash or a power cut.
+            clear_credentials(&credential_file, &log);
+        }
         let (credentials, credentials_problem) =
             match credential_file.load(&settings.active_bucket_profile_id, &log) {
                 Ok(credentials) => (credentials, None),
@@ -114,7 +118,8 @@ impl App {
             credentials_problem: Cell::new(credentials_problem),
             generation: Cell::new(0),
             window: RefCell::new(None),
-            tray: RefCell::new(None),
+            tray: Default::default(),
+            notifications: Default::default(),
             exiting: Cell::new(false),
             dialogs: Default::default(),
             toasts: Default::default(),
@@ -133,17 +138,13 @@ impl App {
     }
 
     pub fn start(self: &Rc<Self>, launch: Launch) -> Result<(), PlatformError> {
-        let tray = Tray::new()?;
-        tray.on_open(|| on_ui(|app| app.show_window()));
-        tray.on_exit(|| on_ui(|app| app.exit()));
-        tray.show()?;
-        *self.tray.borrow_mut() = Some(tray);
-        self.refresh_tray();
-        if launch == Launch::Show {
+        self.start_tray()?;
+        if launch == Launch::Show && !self.settings.borrow().start_minimized {
             self.open_window()?;
         }
         self.check_connection();
         self.clean_up_later();
+        self.look_for_updates_later();
         Ok(())
     }
 
@@ -151,6 +152,7 @@ impl App {
     fn clean_up_later(&self) {
         let days = self.settings.borrow().activity_retention_days;
         let (history, states) = (self.history.clone(), self.upload.states.clone());
+        let updates = self.paths.update_dir();
         self.handle.spawn_blocking(move || {
             if let Ok(days) = u32::try_from(days)
                 && days > 0
@@ -158,6 +160,7 @@ impl App {
                 let _ = history.prune(days);
             }
             states.remove_stale(30);
+            uploader_platform::update::remove_old_downloads(&updates);
         });
     }
 
@@ -430,10 +433,12 @@ impl App {
             Timer::single_shot(Duration::ZERO, || on_ui(|app| app.close_requested()));
             CloseRequestResponse::KeepWindowShown
         });
-        crate::files_in::accept(&window);
+        crate::files_in::accept(&window, self);
         *self.window.borrow_mut() = Some(window.clone_strong());
+        self.restore_placement(&window);
         window.show()?;
         self.page_shown();
+        self.window_changed();
         Ok(())
     }
 
@@ -448,6 +453,7 @@ impl App {
     fn close_requested(self: &Rc<Self>) {
         if self.settings.borrow().close_to_tray || self.upload.queue.is_running() {
             self.hide_window();
+            self.notify_still_running();
         } else {
             self.exit();
         }
@@ -455,17 +461,15 @@ impl App {
 
     /// Destroys the window, which frees nearly all memory of the user interface.
     pub fn hide_window(&self) {
+        if let Some(window) = self.window() {
+            self.keep_placement(window.window());
+        }
         if let Some(window) = self.window.take()
             && let Err(error) = window.hide()
         {
             self.log.error("App.Window", &error.to_string());
         }
-    }
-
-    pub fn refresh_tray(&self) {
-        if let Some(tray) = &*self.tray.borrow() {
-            tray.set_summary(self.upload_summary().into());
-        }
+        self.window_changed();
     }
 
     // The end
@@ -485,7 +489,7 @@ impl App {
         });
     }
 
-    async fn stop_uploads_for_exit(self: &Rc<Self>) -> bool {
+    pub async fn stop_uploads_for_exit(self: &Rc<Self>) -> bool {
         let queue = &self.upload.queue;
         if !queue.is_running() {
             return true;
@@ -514,20 +518,38 @@ impl App {
         stopped
     }
 
+    /// Windows ends this program as soon as this returns, so there is time only for the most important.
+    /// What is needed to continue uploads is on the disk already, because it is saved after every part.
+    pub fn session_ending(&self) {
+        self.log.info("App.Exit", "The Windows session is ending.");
+        self.forget_credentials_if_wanted();
+        self.upload.queue.stop(true);
+        // An installer that asked the app to close waits for it.
+        let _ = slint::quit_event_loop();
+    }
+
+    fn forget_credentials_if_wanted(&self) {
+        if self.settings.borrow().forget_credentials_on_exit {
+            clear_credentials(&self.credential_file, &self.log);
+        }
+    }
+
     /// Runs after the event loop has ended.
     pub fn finish(&self) {
-        if self.settings.borrow().forget_credentials_on_exit
-            && let Err(error) = self.credential_file.clear()
-        {
-            self.log.error("Credentials.Clear", &error.to_string());
-        }
+        self.forget_credentials_if_wanted();
         self.hide_window();
-        self.tray.take();
+        self.remove_tray();
         if let Some(runtime) = self.runtime.take() {
             // Entries of the history may still be written, but an open Windows dialog must not hold this up.
             runtime.shutdown_timeout(Duration::from_secs(2));
         }
         self.log.info("App.Exit", "The app ended.");
+    }
+}
+
+fn clear_credentials(file: &CredentialFile, log: &Log) {
+    if let Err(error) = file.clear() {
+        log.error("Credentials.Clear", &error.to_string());
     }
 }
 

@@ -8,11 +8,13 @@ mod dialogs;
 mod files;
 mod files_in;
 mod fonts;
+mod notifications;
 mod settings;
 mod shell;
 #[cfg(feature = "test-build")]
 mod test_build;
 mod toasts;
+mod tray;
 mod updates;
 mod upload;
 
@@ -52,20 +54,22 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let setup = Setup::find()?;
-    let Some(instance) = SingleInstance::acquire(setup.instance.as_deref()) else {
-        SingleInstance::signal(setup.instance.as_deref());
+    let Some(instance) = SingleInstance::acquire_or_signal(setup.instance.as_deref()) else {
         return Ok(());
     };
-    instance.listen(|| app::on_ui(|app| app.show_window()));
 
     uploader_core::format::set_decimal_separator(uploader_platform::locale::decimal_separator());
     fonts::prefer_installed(&mut slint::fontique_012::shared_collection());
     let app = app::App::new(setup.paths)?;
     app.start(Launch::from_arguments(std::env::args().skip(1)))
         .map_err(|error| error.to_string())?;
+    // Slint can pass on a request only now.
+    instance.listen(|| app::on_ui(|app| app.show_window()));
     #[cfg(feature = "test-build")]
     test_build::start(&app);
     let result = slint::run_event_loop_until_quit().map_err(|error| error.to_string());
+    // This copy can show nothing any more. One that is started now waits for the mutex.
+    instance.stop_listening();
     app.finish();
     result
 }
