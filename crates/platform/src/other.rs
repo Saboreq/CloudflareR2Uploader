@@ -98,7 +98,7 @@ pub mod drop_target {
 pub mod locale {
     use std::cmp::Ordering;
 
-    use chrono::{DateTime, Utc};
+    use chrono::{DateTime, Local, NaiveDate, Utc};
 
     pub fn compare(left: &str, right: &str) -> Ordering {
         uploader_core::text::compare_ignore_case(left, right)
@@ -110,6 +110,23 @@ pub mod locale {
 
     pub fn date_time(time: DateTime<Utc>) -> String {
         time.format("%-d %b %Y, %H:%M").to_string()
+    }
+
+    /// Today as "2026-08-04", for file names.
+    pub fn file_date() -> String {
+        Local::now().format("%Y-%m-%d").to_string()
+    }
+
+    pub fn time(time: DateTime<Utc>) -> String {
+        time.with_timezone(&Local).format("%H:%M:%S").to_string()
+    }
+
+    pub fn long_date(date: NaiveDate) -> String {
+        date.format("%-d %B %Y").to_string()
+    }
+
+    pub fn weekday(date: NaiveDate) -> String {
+        date.format("%A").to_string()
     }
 }
 

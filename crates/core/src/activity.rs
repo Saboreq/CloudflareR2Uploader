@@ -7,7 +7,7 @@ use std::{
     sync::{LazyLock, Mutex, MutexGuard},
 };
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -225,7 +225,7 @@ pub struct Query {
 }
 
 impl Query {
-    fn matches(&self, record: &Record) -> bool {
+    pub fn matches(&self, record: &Record) -> bool {
         let in_category = if self.errors_only {
             record.outcome == Outcome::Failed
         } else {
@@ -249,21 +249,66 @@ impl Query {
     }
 }
 
+/// The start of the first of the last `days` days in this time zone. One day means today.
+pub fn start_of_days(days: u32) -> DateTime<Utc> {
+    start_of_days_at(&Local::now(), days)
+}
+
+fn start_of_days_at<Z: TimeZone>(now: &DateTime<Z>, days: u32) -> DateTime<Utc> {
+    let today = now.date_naive();
+    let first = today.checked_sub_days(Days::new(u64::from(days.saturating_sub(1))));
+    let midnight = first.unwrap_or(today).and_time(NaiveTime::MIN);
+    // Where the clocks change at midnight, that time does not exist, and the day starts an hour later.
+    let start = [midnight, midnight + TimeDelta::hours(1)]
+        .iter()
+        .find_map(|time| now.timezone().from_local_datetime(time).earliest());
+    start.map_or_else(|| midnight.and_utc(), |start| start.with_timezone(&Utc))
+}
+
+/// The records of one day in this time zone.
+#[derive(Debug, PartialEq)]
+pub struct Day<'a> {
+    pub date: NaiveDate,
+    /// 0 is today, 1 is yesterday.
+    pub days_ago: i64,
+    pub records: &'a [Record],
+}
+
+/// Splits sorted records into days, in the same order.
+pub fn by_day(records: &[Record]) -> Vec<Day<'_>> {
+    by_day_at(records, &Local::now())
+}
+
+fn by_day_at<'a, Z: TimeZone>(records: &'a [Record], now: &DateTime<Z>) -> Vec<Day<'a>> {
+    let today = now.date_naive();
+    let date = |record: &Record| record.time.with_timezone(&now.timezone()).date_naive();
+    records
+        .chunk_by(|a, b| date(a) == date(b))
+        .map(|records| Day {
+            date: date(&records[0]),
+            days_ago: (today - date(&records[0])).num_days(),
+            records,
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
     pub events: usize,
+    /// Everything that did not fail, as in 1.x.
+    pub succeeded: usize,
     pub failed: usize,
     pub transferred: u64,
 }
 
 pub fn summarize(records: &[Record]) -> Summary {
     let is_transfer = |r: &&Record| matches!(r.action, Action::Upload | Action::Download);
+    let is_failed = |r: &&Record| r.outcome == Outcome::Failed;
+    let failed = records.iter().filter(is_failed).count();
     Summary {
         events: records.len(),
-        failed: records
-            .iter()
-            .filter(|r| r.outcome == Outcome::Failed)
-            .count(),
+        succeeded: records.len() - failed,
+        failed,
         transferred: records
             .iter()
             .filter(is_transfer)
@@ -521,6 +566,40 @@ mod tests {
             (summary.events, summary.failed, summary.transferred),
             (3, 1, 20)
         );
+    }
+
+    #[test]
+    fn days_follow_the_local_time_zone() {
+        let at = |text: &str| Record {
+            time: time::parse_utc(text).unwrap(),
+            ..upload(text, 0)
+        };
+        let zone = chrono::FixedOffset::east_opt(2 * 3600).unwrap();
+        let now = time::parse_utc("2026-08-04T22:30:00Z").unwrap();
+        // It is already 0:30 on the 5th there.
+        let now = now.with_timezone(&zone);
+        let records = [
+            at("2026-08-04T22:10:00Z"),
+            at("2026-08-04T21:50:00Z"),
+            at("2026-08-03T22:00:00Z"),
+            at("2026-08-01T12:00:00Z"),
+        ];
+        let days: Vec<_> = by_day_at(&records, &now)
+            .iter()
+            .map(|day| (day.date.to_string(), day.days_ago, day.records.len()))
+            .collect();
+        assert_eq!(
+            days,
+            [
+                ("2026-08-05".to_owned(), 0, 1),
+                ("2026-08-04".to_owned(), 1, 2),
+                ("2026-08-01".to_owned(), 4, 1),
+            ]
+        );
+        let start = |days| time::format_utc(start_of_days_at(&now, days));
+        assert_eq!(start(1), "2026-08-04T22:00:00.0000000Z");
+        assert_eq!(start(7), "2026-07-29T22:00:00.0000000Z");
+        assert!(by_day_at(&[], &now).is_empty());
     }
 
     #[test]
