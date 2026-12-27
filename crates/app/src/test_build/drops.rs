@@ -1,11 +1,18 @@
 //! Files that a second process drags onto the window with OLE, as File Explorer does.
 
+use std::{
+    io::Read,
+    process::{Command, Stdio},
+};
+
 use slint::winit_030::{WinitWindowAccessor, winit::window::WindowLevel};
 
 use super::*;
 use crate::Upload;
 
 const DRAGS: usize = 300;
+/// For all drags together.
+const LIMIT: Duration = Duration::from_secs(150);
 const DRAG: &str = "--drag-files";
 
 /// The second process: `--drag-files <folder> <x> <y>`. Prints one line for each drag.
@@ -65,18 +72,33 @@ impl SelfTest {
             })
             .unwrap();
         pause(300).await;
+        let start = Instant::now();
         let output = self
             .app
             .run_blocking(move || {
-                std::process::Command::new(std::env::current_exe().unwrap())
+                let mut source = Command::new(std::env::current_exe().unwrap())
                     .arg(DRAG)
                     .arg(folder)
                     .args([x.to_string(), y.to_string()])
-                    .output()
-                    .unwrap()
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let mut output = source.stdout.take().unwrap();
+                let reader = std::thread::spawn(move || {
+                    let mut text = String::new();
+                    let _ = output.read_to_string(&mut text);
+                    text
+                });
+                while source.try_wait().unwrap().is_none() {
+                    if start.elapsed() > LIMIT {
+                        let _ = source.kill();
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                reader.join().unwrap()
             })
             .await;
-        let output = String::from_utf8_lossy(&output.stdout).into_owned();
+        self.say(&format!("The source ran for {:?}", start.elapsed()));
         let count = |text: &str| output.lines().filter(|line| line.starts_with(text)).count();
         let failed: Vec<_> = output
             .lines()

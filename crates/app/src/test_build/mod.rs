@@ -330,7 +330,8 @@ impl SelfTest {
         self.app.hide_window();
         self.check_memory("in the tray").await;
         self.app.show_window();
-        if wants("drops") && cfg!(windows) {
+        // Not part of the whole test, because it needs a desktop with a mouse of its own.
+        if only.as_deref() == Some("drops") {
             self.real_drops().await;
         }
         if wants("upload") {

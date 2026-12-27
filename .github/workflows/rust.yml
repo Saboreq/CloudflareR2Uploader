@@ -106,6 +106,15 @@ jobs:
           Get-Content package/screenshots/self-test.txt, target/self-test-errors.txt -ErrorAction Continue
           if (-not $ended) { $app.Kill(); throw 'The self test did not end.' }
           if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
+      - name: Drag files onto the app from another process
+        if: always()
+        run: |
+          $env:R2_TEST_DATA = "$PWD/target/drops"
+          $app = Start-Process package/CloudflareR2Uploader-test.exe '--self-test', 'package/drops', '--only', 'drops' -PassThru
+          $ended = $app.WaitForExit(240000)
+          Get-Content package/drops/self-test.txt -ErrorAction Continue
+          if (-not $ended) { $app.Kill(); throw 'The drag test did not end.' }
+          if ($app.ExitCode) { throw "The drag test failed with code $($app.ExitCode)." }
       - name: End the session like Windows does
         run: |
           $env:R2_TEST_DATA = "$PWD/target/end-session"
