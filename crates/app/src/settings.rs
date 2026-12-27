@@ -106,10 +106,13 @@ fn set_startup(is_enabled: bool) -> Result<(), String> {
     uploader_platform::startup::set_enabled(is_enabled)
 }
 
-/// Whether the entry has to be written. An unchanged setting is repaired if the entry is missing, but an
-/// entry that belongs to another copy of the app is not removed for it.
-fn must_change_startup(old: bool, new: bool, is_registered: bool) -> bool {
-    old != new || (new && !is_registered)
+/// Whether Windows starts the app. Other programs and version 1.x change the entry without the settings, so
+/// the entry decides.
+fn is_startup_on(settings: &uploader_core::settings::Settings) -> bool {
+    if cfg!(feature = "test-build") {
+        return settings.start_with_windows;
+    }
+    uploader_platform::startup::is_enabled()
 }
 
 fn names(names: impl Iterator<Item = String>) -> ModelRc<SharedString> {
@@ -160,15 +163,7 @@ impl App {
         });
         on!(on_check_for_updates, |app| app.check_for_updates(true));
         on!(on_download_update, |app| app.download_update());
-        on!(on_install_update, |app| {
-            // The app ends for this.
-            let installing = app.clone();
-            app.spawn(async move {
-                if installing.settle_settings().await {
-                    installing.install_update();
-                }
-            });
-        });
+        on!(on_install_update, |app| app.install_update());
         on!(on_open_logs, |app| app
             .open_local_folder(app.paths.log_dir()));
         on!(on_open_data, |app| app
@@ -219,9 +214,21 @@ impl App {
 
     /// Edits what the app uses now. Earlier edits are gone.
     fn start_draft(&self) {
-        let draft = Draft::new(self.settings(), |id| self.credentials(id));
+        let mut settings = self.settings();
+        settings.start_with_windows = is_startup_on(&settings);
+        let draft = Draft::new(settings, |id| self.credentials(id));
         *self.settings_page.draft.borrow_mut() = Some(draft);
         self.reset_test();
+        if let Some(window) = self.window() {
+            self.push_draft(&window);
+        }
+    }
+
+    /// The tray changed whether the app starts with Windows. An open draft must not undo that.
+    pub fn startup_changed(&self, is_on: bool) {
+        if let Some(draft) = &mut *self.settings_page.draft.borrow_mut() {
+            draft.set_startup(is_on);
+        }
         if let Some(window) = self.window() {
             self.push_draft(&window);
         }
@@ -384,7 +391,7 @@ impl App {
                 _ => return,
             }
         };
-        let old_startup = self.settings().start_with_windows;
+        let old_startup = is_startup_on(&self.settings());
         let new_startup = new.start_with_windows;
         if let Err(problem) = self.apply_settings(new.clone(), credentials) {
             self.start_draft();
@@ -404,8 +411,7 @@ impl App {
             return;
         }
         self.close_settings();
-        let is_registered = uploader_platform::startup::is_enabled();
-        if must_change_startup(old_startup, new_startup, is_registered)
+        if old_startup != new_startup
             && let Err(problem) = set_startup(new_startup)
         {
             self.log.warning("Settings.Startup", &problem);
@@ -595,14 +601,5 @@ mod tests {
             let offered = (text.can_check, text.can_download, text.can_install);
             assert_eq!(offered, expected, "{}", text.status);
         }
-    }
-
-    #[test]
-    fn the_startup_entry_is_only_written_when_needed() {
-        assert!(must_change_startup(false, true, false));
-        assert!(must_change_startup(true, false, true));
-        assert!(must_change_startup(true, true, false));
-        assert!(!must_change_startup(true, true, true));
-        assert!(!must_change_startup(false, false, false));
     }
 }

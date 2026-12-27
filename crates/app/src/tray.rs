@@ -198,6 +198,7 @@ impl App {
         match startup::set_enabled(enable) {
             Ok(()) => {
                 self.change_settings(|settings| settings.start_with_windows = enable);
+                self.startup_changed(enable);
             }
             Err(error) => {
                 self.log.error("Startup.Write", &error);

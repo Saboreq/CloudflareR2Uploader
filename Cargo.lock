@@ -5660,6 +5660,7 @@ dependencies = [
 name = "uploader-app"
 version = "2.0.0-rc.1"
 dependencies = [
+ "chrono",
  "fake-r2",
  "i-slint-backend-testing",
  "image",

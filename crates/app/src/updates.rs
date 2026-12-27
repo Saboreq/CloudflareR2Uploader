@@ -104,6 +104,7 @@ impl App {
         let app = Rc::downgrade(self);
         Timer::single_shot(FIRST_CHECK, move || {
             if let Some(app) = app.upgrade()
+                && app.are_settings_known()
                 && app.settings().check_for_updates_automatically
             {
                 app.check_for_updates(false);
@@ -140,7 +141,7 @@ impl App {
         });
     }
 
-    fn update_checked(&self, result: Result<Option<Manifest>, Error>) {
+    fn update_checked(self: &Rc<Self>, result: Result<Option<Manifest>, Error>) {
         let state = &self.updates;
         let is_asked = state.is_asked.take();
         let progress = match &result {
@@ -162,15 +163,29 @@ impl App {
             Err(error) => {
                 self.log
                     .warning("Update.Check", &format!("The update check failed: {error}"));
-                if is_asked {
-                    let what = "The update check could not be completed.";
+                let what = "The update check could not be completed.";
+                // An update that is known already stays, and so does its installer.
+                let known = state.available.borrow().clone();
+                if let Some(manifest) = &known {
+                    if is_asked {
+                        self.show_error(explain(what, error));
+                    }
+                    if state.installer.borrow().is_some() {
+                        let version = manifest.version.clone();
+                        Progress::Ready { version }
+                    } else {
+                        offer(manifest)
+                    }
+                } else if is_asked {
                     Progress::Failed(explain(what, error))
                 } else {
                     Progress::Unknown
                 }
             }
         };
-        *state.available.borrow_mut() = result.ok().flatten();
+        if let Ok(found) = result {
+            *state.available.borrow_mut() = found;
+        }
         self.set_update_progress(progress);
     }
 
@@ -281,7 +296,7 @@ impl App {
             }
         };
         // The same way out as "Exit". Without it the installer never starts.
-        if !self.stop_uploads_for_exit().await || self.upload.queue.is_running() {
+        if !self.settle_before_end().await || self.upload.queue.is_running() {
             return;
         }
         match installer.start() {

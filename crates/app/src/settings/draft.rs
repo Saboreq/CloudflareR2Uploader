@@ -49,6 +49,12 @@ impl Problems {
 }
 
 impl Draft {
+    /// Something else changed this option. It is not an edit of the user.
+    pub fn set_startup(&mut self, is_on: bool) {
+        self.saved.start_with_windows = is_on;
+        self.settings.start_with_windows = is_on;
+    }
+
     pub fn new(settings: Settings, get: impl Fn(&str) -> Option<Credentials>) -> Self {
         let mut credentials = CredentialSet::default();
         for profile in &settings.bucket_profiles {

@@ -62,6 +62,11 @@ pub struct App {
     settings: RefCell<Settings>,
     /// Saving would replace settings that could not be read.
     settings_unreadable: Cell<bool>,
+    /// False while defaults take the place of settings that are damaged or could not be read.
+    are_settings_known: Cell<bool>,
+    /// Credentials that changed together with settings that could not be written, with the profiles that
+    /// were removed. They are written with the next settings, because they belong together.
+    unwritten_credentials: RefCell<Option<Vec<String>>>,
     credential_file: CredentialFile,
     credentials: RefCell<CredentialSet>,
     credentials_problem: Cell<Option<LoadError>>,
@@ -125,6 +130,8 @@ impl App {
             store,
             settings: RefCell::new(settings),
             settings_unreadable: Cell::new(matches!(source, Source::Unreadable(_))),
+            are_settings_known: Cell::new(matches!(source, Source::File | Source::New)),
+            unwritten_credentials: RefCell::new(None),
             credential_file,
             credentials: RefCell::new(credentials),
             credentials_problem: Cell::new(credentials_problem),
@@ -162,9 +169,18 @@ impl App {
         Ok(())
     }
 
+    pub fn are_settings_known(&self) -> bool {
+        self.are_settings_known.get()
+    }
+
     /// Old states, logs and history entries are removed without holding up the start.
     fn clean_up_later(&self) {
-        let days = self.settings.borrow().activity_retention_days;
+        // The defaults must not decide how much of the history is kept.
+        let days = if self.are_settings_known() {
+            self.settings.borrow().activity_retention_days
+        } else {
+            0
+        };
         let (history, states) = (self.history.clone(), self.upload.states.clone());
         let updates = self.paths.update_dir();
         self.handle.spawn_blocking(move || {
@@ -253,13 +269,19 @@ impl App {
         if !is_readable {
             return false;
         }
-        match self.store.save(&mut settings) {
-            Ok(()) => true,
-            Err(error) => {
-                self.log.error("Settings.Save", &error.to_string());
-                false
-            }
+        let result = self.store.save(&mut settings);
+        drop(settings);
+        if let Err(error) = result {
+            self.log.error("Settings.Save", &error.to_string());
+            return false;
         }
+        if let Some(removed) = self.unwritten_credentials.take()
+            && let Err(error) = self.save_credentials(&removed.iter().collect::<Vec<_>>())
+        {
+            self.log.error("Credentials.Save", &error.to_string());
+            self.unwritten_credentials.replace(Some(removed));
+        }
+        true
     }
 
     /// Loads the settings now if the file could not be read when the app started.
@@ -272,6 +294,8 @@ impl App {
             return Reading::Unreadable;
         }
         self.settings_unreadable.set(false);
+        self.are_settings_known
+            .set(matches!(source, Source::File | Source::New));
         *self.settings.borrow_mut() = settings;
         Reading::Loaded
     }
@@ -386,6 +410,8 @@ impl App {
         }
         if !is_saved {
             // The old settings are still on the disk, and so are the credentials that belong to them.
+            let removed = removed.into_iter().cloned().collect();
+            self.unwritten_credentials.replace(Some(removed));
             return Err(
                 "The settings could not be written to disk. They are used until the app exits."
                     .to_owned(),
@@ -563,15 +589,20 @@ impl App {
         let app = self.clone();
         self.spawn(async move {
             // Changes in the settings that are not saved, then uploads that are not finished.
-            if app.settle_settings().await
-                && app.stop_job_for_exit().await
-                && app.stop_uploads_for_exit().await
-            {
+            if app.settle_before_end().await {
                 let _ = slint::quit_event_loop();
             } else {
                 app.exiting.set(false);
             }
         });
+    }
+
+    /// Asks about everything an end of the app would cut off: unsaved settings, work on the Files page, and
+    /// uploads. Returns false if the app has to stay.
+    pub async fn settle_before_end(self: &Rc<Self>) -> bool {
+        self.settle_settings().await
+            && self.stop_job_for_exit().await
+            && self.stop_uploads_for_exit().await
     }
 
     pub async fn stop_uploads_for_exit(self: &Rc<Self>) -> bool {
@@ -761,5 +792,58 @@ mod tests {
         file.save(&saved).unwrap();
         app.session_ending();
         assert!(!is_there());
+    }
+
+    /// What belongs together is written together, also after a save that failed.
+    #[cfg(unix)]
+    #[test]
+    fn credentials_follow_the_settings_after_a_failed_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(directory.path().join("data"));
+        let app = App::new(paths.clone()).unwrap();
+        app.change_settings(|settings| settings.remember_credentials = true);
+        let on_disk = || {
+            CredentialFile::new(paths.credentials_file())
+                .load("", &app.log)
+                .unwrap()
+        };
+
+        // Nothing can be written while a folder is in the place of the file.
+        fs::remove_file(paths.settings_file()).unwrap();
+        fs::create_dir(paths.settings_file()).unwrap();
+        fs::write(paths.settings_file().join("x"), "").unwrap();
+        let mut settings = app.settings();
+        settings.bucket_profiles[0].bucket_name = "new".to_owned();
+        let id = settings.active_bucket_profile_id.clone();
+        let entered = vec![(id.clone(), Credentials::new("new-id", "new-secret"))];
+        assert!(app.apply_settings(settings, entered).is_err());
+        assert!(on_disk().get(&id).is_none());
+
+        fs::remove_dir_all(paths.settings_file()).unwrap();
+        assert!(app.change_settings(|settings| settings.part_size_mib = 16));
+        assert_eq!(on_disk().get(&id).unwrap().access_key_id, "new-id");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_settings_do_not_shorten_the_history() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join("settings.json")).unwrap();
+        let app = App::new(AppPaths::new(directory.path())).unwrap();
+        let mut old = Record::new(
+            uploader_core::activity::Action::Upload,
+            uploader_core::activity::Outcome::Success,
+            "old",
+        );
+        old.time -= chrono::Duration::days(300);
+        app.history.record(old, &app.log);
+        app.clean_up_later();
+        // Waits for the work that was started.
+        app.runtime
+            .take()
+            .unwrap()
+            .shutdown_timeout(Duration::from_secs(10));
+        let all = app.history.query(&Default::default()).unwrap();
+        assert_eq!(all.len(), 1);
     }
 }
