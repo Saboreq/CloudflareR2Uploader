@@ -4,7 +4,7 @@ The application can check an HTTPS R2 manifest at startup. It shows the availabl
 
 ## One-time Cloudflare setup
 
-1. Install the .NET 10 SDK, PowerShell 7+, Inno Setup 6.7.1, and Node.js 20 or newer; confirm `curl.exe` is available for bounded public HTTPS read-back; then authenticate Wrangler with `npx --yes wrangler@4.120.0 login`.
+1. Install Rust with the Visual Studio C++ build tools, PowerShell 7+, Inno Setup 6.7.1, and Node.js 20 or newer; confirm `curl.exe` is available for bounded public HTTPS read-back; then authenticate Wrangler with `npx --yes wrangler@4.120.0 login`.
 2. Create a dedicated bucket, for example:
 
    ```powershell
@@ -29,7 +29,7 @@ Set the password only in the named process environment variable `UPDATE_SIGNING_
 $securePassword = Read-Host 'PFX password' -AsSecureString
 $env:UPDATE_SIGNING_CERTIFICATE_PASSWORD = [Net.NetworkCredential]::new('', $securePassword).Password
 try {
-  dotnet run --project .\tools\CloudflareR2Uploader.UpdateSigner -c Release -- `
+  cargo run --release --locked --manifest-path .\crates\update-signer\Cargo.toml -- `
     export-public-key --pfx C:\private\update-signing.pfx --password-env UPDATE_SIGNING_CERTIFICATE_PASSWORD
 }
 finally {
@@ -41,14 +41,14 @@ Store that base64 SPKI output in the `UPDATE_MANIFEST_PUBLIC_KEY` repository var
 
 ## Build and publish
 
-Run this from the repository root, replacing the bucket and public domain. Keep the caller-side `try`/`finally`: PowerShell parameter binding occurs before the publisher script body, so an unknown or malformed parameter can prevent the script itself from consuming the password.
+Run this on Windows from the repository root, replacing the bucket and public domain. The version has to be the one in `Cargo.toml`. Keep the caller-side `try`/`finally`: PowerShell parameter binding occurs before the publisher script body, so an unknown or malformed parameter can prevent the script itself from consuming the password.
 
 ```powershell
 $passwordVariableName = 'UPDATE_SIGNING_CERTIFICATE_PASSWORD'
 $securePassword = Read-Host 'PFX password' -AsSecureString
 $env:UPDATE_SIGNING_CERTIFICATE_PASSWORD = [Net.NetworkCredential]::new('', $securePassword).Password
 $publisherParameters = @{
-  Version = '1.1.0'
+  Version = '2.0.0'
   BucketName = 'cloudflare-r2-uploader-updates'
   PublicBaseUrl = 'https://downloads.example.com'
   SigningCertificatePath = 'C:\private\update-signing.pfx'
@@ -66,11 +66,11 @@ finally {
 The script:
 
 - builds the single setup EXE with `update-source.json` embedded in its application payload;
-- snapshots the installer once, then uploads it to the content-addressed key `cloudflare-r2-uploader/releases/1.1.0/<sha256>-<installer-name>`;
+- snapshots the installer once, then uploads it to the content-addressed key `cloudflare-r2-uploader/releases/2.0.0/<sha256>-<installer-name>`;
 - creates, signs, and uploads `cloudflare-r2-uploader/manifest.json` last;
 - sets the versioned installer to immutable caching and the manifest to no-store;
 - streams each authenticated R2 read-back through Wrangler with a five-minute timeout and an independent exact byte cap, deleting partial files on missing, oversized, failed, or interrupted reads;
-- performs a public HTTPS read-back of the installer and manifest, cache-busting the manifest request, and verifies both with the same Core verifier used by the application before reporting success.
+- performs a public HTTPS read-back of the installer and manifest, cache-busting the manifest request, and verifies both with the same verifier the application uses before reporting success.
 
 For an already-built installer, pass `-SkipBuild -InstallerPath <path>`. The build must have used the same update URL, prefix, and public key; otherwise installed clients will not trust the channel.
 

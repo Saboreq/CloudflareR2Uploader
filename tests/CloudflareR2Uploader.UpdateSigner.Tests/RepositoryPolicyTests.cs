@@ -286,6 +286,17 @@ SOFTWARE.
             const string expected = """
 version: 2
 updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Warsaw
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: nuget
     directory: /
     schedule:
@@ -313,7 +324,7 @@ updates:
         }
 
         [TestMethod]
-        public void SupportedRepositoryDocumentation_IsCanonicalDotNet10WpfOnly()
+        public void SupportedRepositoryDocumentation_DescribesTheRustProgram()
         {
             string[] documents =
             {
@@ -322,7 +333,6 @@ updates:
                 "SECURITY.md",
                 "THIRD-PARTY-NOTICES.md",
                 Path.Combine("docs", "RELEASING.md"),
-                Path.Combine("docs", "WPF_DESIGN_MAPPING.md"),
                 Path.Combine("deploy", "README.md")
             };
             string documentation = string.Join(
@@ -340,7 +350,10 @@ updates:
                 @"\bFody\b",
                 @"\bCostura(?:\.Fody)?\b",
                 @"\bboth front ends\b",
-                @"\bdual[- ]frontend\b"
+                @"\bdual[- ]frontend\b",
+                @"\bdotnet (?:run|publish|build)\b",
+                @"\.NET 10 Desktop Runtime \(x64\)\. The installer",
+                @"install WebView2"
             })
             {
                 Assert.IsFalse(
@@ -351,10 +364,9 @@ updates:
             string readme = ReadRepositoryFile("README.md");
             foreach (string required in new[]
             {
-                ".NET 10", "WPF", "CloudflareR2Uploader.sln",
-                "src/CloudflareR2Uploader.Core", "src/CloudflareR2Uploader.Infrastructure.R2",
-                "src/CloudflareR2Uploader.Platform.Windows", "src/CloudflareR2Uploader.Wpf",
-                "tools/CloudflareR2Uploader.UpdateSigner", "build/Build-Release.ps1"
+                "Rust", "Slint", "crates/core", "crates/r2", "crates/platform", "crates/app",
+                "crates/update-signer", "Build-Release.ps1",
+                "Version 2 needs neither .NET nor WebView2"
             })
                 StringAssert.Contains(readme, required);
 
@@ -369,7 +381,7 @@ updates:
         }
 
         [TestMethod]
-        public void GitHubMarkdown_DescribesTheDotNet10SdkWpfArchitecture()
+        public void GitHubMarkdown_DescribesTheRustAndSlintArchitecture()
         {
             string githubDirectory = RepositoryPath(".github");
             string mutationDirectory = Path.Combine(githubDirectory, "ISSUE_TEMPLATE");
@@ -444,14 +456,109 @@ updates:
         }
 
         [TestMethod]
-        public void ContributorTooling_UsesANet10CompatibleIde()
+        public void ContributorTooling_NamesTheRustToolchain()
         {
-            string documentation = ReadRepositoryFile("CONTRIBUTING.md") + "\n" + ReadRepositoryFile("README.md");
-            StringAssert.Contains(documentation, "Visual Studio 2026");
-            StringAssert.Contains(documentation, "18.0+");
-            Assert.IsFalse(
-                documentation.Contains("Visual Studio 2022", StringComparison.OrdinalIgnoreCase),
-                "The supported tooling must not direct contributors to an IDE that predates .NET 10.");
+            string contributing = ReadRepositoryFile("CONTRIBUTING.md");
+            StringAssert.Contains(contributing, "rust-toolchain.toml");
+            StringAssert.Contains(contributing, "Desktop development with C++");
+            StringAssert.Matches(
+                ReadRepositoryFile("rust-toolchain.toml"),
+                new Regex(@"^channel = ""[0-9]+\.[0-9]+\.[0-9]+""", RegexOptions.Multiline | RegexOptions.CultureInvariant));
+        }
+
+        [TestMethod]
+        public void Workflows_GiveTheWriteTokenOnlyToTheReleaseStep()
+        {
+            foreach (string path in EnumerateRepositoryFiles(".github").Where(path => path.EndsWith(".yml", StringComparison.Ordinal)))
+            {
+                if (Path.GetFileName(path) == "dependabot.yml") continue;
+                string workflow = NormalizeNewlines(File.ReadAllText(path));
+                StringAssert.Contains(workflow, "\npermissions:\n  contents: read\n", RelativePath(path));
+                Assert.IsFalse(
+                    Regex.IsMatch(workflow, @"\bsecrets\s*[.\[]", RegexOptions.CultureInvariant),
+                    RelativePath(path) + " must not use repository secrets.");
+                Assert.IsFalse(
+                    workflow.Contains("pull_request_target", StringComparison.Ordinal),
+                    RelativePath(path) + " must not run foreign code with rights of this repository.");
+                int writes = Regex.Count(workflow, @":\s*write(?:-all)?\b", RegexOptions.CultureInvariant);
+                if (Path.GetFileName(path) != "release.yml")
+                {
+                    Assert.AreEqual(0, writes, RelativePath(path) + " asks for write access.");
+                    continue;
+                }
+
+                Assert.AreEqual(1, writes, "The release job needs only contents: write.");
+                StringAssert.Contains(workflow, "persist-credentials: false");
+                Assert.IsTrue(
+                    workflow.IndexOf("github.token", StringComparison.Ordinal) >
+                        workflow.IndexOf("- name: Create GitHub Release", StringComparison.Ordinal),
+                    "The token must not reach the steps that build and test.");
+                StringAssert.Contains(workflow, "tags:\n      - v*.*.*\n");
+                Assert.IsFalse(workflow.Contains("branches:", StringComparison.Ordinal), "A push to a branch must not publish.");
+            }
+        }
+
+        [TestMethod]
+        public void DependencyCheck_UsesAPinnedToolWithAChecksum()
+        {
+            string ci = ReadRepositoryFile(".github", "workflows", "ci.yml");
+            StringAssert.Contains(ci, "cargo deny --locked check");
+            StringAssert.Contains(ci, "CARGO_DENY: cargo-deny-0.22.3-x86_64-unknown-linux-musl");
+            StringAssert.Contains(ci, "CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c");
+            StringAssert.Contains(ci, "sha256sum --check --strict");
+            Assert.IsFalse(ci.Contains("cargo install", StringComparison.Ordinal), "Tools are downloaded with a checksum.");
+            Assert.IsFalse(ReadRepositoryFile("deny.toml").Contains("GPL", StringComparison.Ordinal), "The program is MIT-licensed.");
+        }
+
+        [TestMethod]
+        public void ReleaseBuild_ProvesTheCRuntimeIsInsideTheProgram()
+        {
+            StringAssert.Contains(
+                NormalizeNewlines(ReadRepositoryFile(".cargo", "config.toml")),
+                "[target.x86_64-pc-windows-msvc]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]");
+            string build = ReadRepositoryFile("build", "Build-Release.ps1");
+            int check = build.IndexOf("Assert-StaticCRuntime -Path $program", StringComparison.Ordinal);
+            Assert.IsTrue(check >= 0 && check < build.IndexOf("& $InnoSetupCompiler", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
+        public void Installer_UpgradesInPlaceAndRemovesExactlyTheFilesOfVersion1()
+        {
+            string installer = NormalizeNewlines(ReadRepositoryFile("installer", "CloudflareR2Uploader.iss"));
+            foreach (string required in new[]
+            {
+                "AppId={{C6995E9D-C62B-4904-A43A-C51A87EBF8AE}",
+                @"DefaultDirName={localappdata}\Programs\CloudflareR2Uploader",
+                "PrivilegesRequired=lowest", "UsePreviousAppDir=yes", "CloseApplications=yes",
+                "RestartApplications=no", "{param:UPDATE|0}", "'--show'"
+            })
+                StringAssert.Contains(installer, required);
+            Assert.IsFalse(installer.Contains("dotnet", StringComparison.OrdinalIgnoreCase), "Version 2 does not need .NET.");
+            foreach (string dangerous in new[] { "[InstallDelete]", "[UninstallDelete]", "DelTree", "{userappdata}", @"{localappdata}\CloudflareR2Uploader" })
+                Assert.IsFalse(installer.Contains(dangerous, StringComparison.OrdinalIgnoreCase), "Setup must not touch user data: " + dangerous);
+
+            // Installed by the published setups of 1.0.0 and 1.1.0, without the files version 2 replaces.
+            string[] expected =
+            {
+                @"artifacts\cloudflare-r2-uploader.png", "AWSSDK.Core.dll", "AWSSDK.S3.dll",
+                "CloudflareR2Uploader.Core.dll", "CloudflareR2Uploader.deps.json", "CloudflareR2Uploader.dll",
+                "CloudflareR2Uploader.exe.config", "CloudflareR2Uploader.Infrastructure.R2.dll",
+                "CloudflareR2Uploader.Platform.Windows.dll", "CloudflareR2Uploader.runtimeconfig.json",
+                "CommunityToolkit.Mvvm.dll", @"docs\images\cloudflare-r2-uploader.png", "MetadataExtractor.dll",
+                "Microsoft.Extensions.DependencyInjection.Abstractions.dll",
+                "Microsoft.Extensions.DependencyInjection.dll", "Microsoft.Web.WebView2.Core.dll",
+                "Microsoft.Web.WebView2.Core.xml", "Microsoft.Web.WebView2.WinForms.dll",
+                "Microsoft.Web.WebView2.WinForms.xml", "Microsoft.Web.WebView2.Wpf.dll",
+                "Microsoft.Web.WebView2.Wpf.xml", "Newtonsoft.Json.dll", "README.md",
+                @"runtimes\win-arm64\native\WebView2Loader.dll", @"runtimes\win-x64\native\WebView2Loader.dll",
+                @"runtimes\win-x86\native\WebView2Loader.dll", "WebView2Loader.dll", "XmpCore.dll"
+            };
+            string[] removed = Regex.Matches(installer, @"RemoveOldFile\('([^']*)'\)", RegexOptions.CultureInvariant)
+                .Select(match => match.Groups[1].Value)
+                .ToArray();
+            CollectionAssert.AreEquivalent(expected, removed);
+            // RemoveOldFile is the only place that deletes files.
+            Assert.AreEqual(1, Regex.Count(installer, @"\bDeleteFile\(", RegexOptions.CultureInvariant));
         }
 
         [TestMethod]
@@ -537,11 +644,11 @@ updates:
                 StringAssert.Contains(registration, rejectedPathForm);
             Assert.IsTrue(
                 build.IndexOf("Resolve-InnoSetupCompilerRegistration", StringComparison.Ordinal) <
-                    build.IndexOf("& $dotnet.Source build $signerProject", StringComparison.Ordinal),
+                    build.IndexOf("Build-UpdateSigner -RepositoryRoot", StringComparison.Ordinal),
                 "The selected compiler registration must be validated before the signer build child process.");
             Assert.IsTrue(
                 build.IndexOf("Resolve-InnoSetupCompilerRegistration", StringComparison.Ordinal) <
-                    build.IndexOf("& $iconGenerator", StringComparison.Ordinal),
+                    build.IndexOf("'Write-ThirdPartyNotices.ps1') -Check", StringComparison.Ordinal),
                 "The selected compiler registration must be validated before packaging child work.");
 
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
@@ -589,7 +696,7 @@ updates:
         }
 
         [TestMethod]
-        public void ThirdPartyNotices_ListTheDirectTestSdkAndExactWranglerLicense()
+        public void ThirdPartyNotices_NameSlintTheRustPackagesAndTheTools()
         {
             string notices = ReadRepositoryFile("THIRD-PARTY-NOTICES.md");
             StringAssert.Contains(notices, "| Microsoft.NET.Test.Sdk | 17.12.0 |");
@@ -597,6 +704,13 @@ updates:
                 notices,
                 "| Wrangler 4.120.0 | Publishes and reads back immutable installer and manifest objects | https://github.com/cloudflare/workers-sdk | MIT OR Apache-2.0 |");
             StringAssert.Contains(notices, "Cloudflare R2 Uploader is distributed under the MIT License");
+            StringAssert.Contains(notices, "Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0");
+            StringAssert.Contains(notices, "| Inter | 4.1 |");
+            StringAssert.Matches(notices, new Regex(@"^\| slint \| 1\.19\.", RegexOptions.Multiline | RegexOptions.CultureInvariant));
+
+            // The licence of Slint asks for this badge where people download the program.
+            StringAssert.Contains(ReadRepositoryFile("README.md"), "[![Made with Slint](docs/images/made-with-slint.png)](https://slint.dev)");
+            Assert.IsTrue(File.Exists(RepositoryPath("docs", "images", "made-with-slint.png")));
         }
 
         [TestMethod]
@@ -1266,7 +1380,7 @@ updates:
                 }
 
                 if (!IsArchitectureBearingGitHubMarkdown(path, content)) continue;
-                foreach (string required in new[] { ".NET 10", "WPF", "SDK-style" })
+                foreach (string required in new[] { "Rust", "Slint" })
                 {
                     Assert.IsTrue(
                         content.Contains(required, StringComparison.OrdinalIgnoreCase),
@@ -1451,7 +1565,7 @@ updates:
         private static string RepositoryRoot()
         {
             DirectoryInfo directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "CloudflareR2Uploader.sln")))
+            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Cargo.lock")))
                 directory = directory.Parent;
             Assert.IsNotNull(directory, "Repository root was not found from the test output directory.");
             return directory.FullName;

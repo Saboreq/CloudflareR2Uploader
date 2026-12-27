@@ -7,7 +7,7 @@ Add-Type -AssemblyName System.Drawing
 
 $repositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path -Path $PSScriptRoot -ChildPath '..'))
-$outputPath = Join-Path -Path $repositoryRoot -ChildPath 'src\CloudflareR2Uploader\Resources\app.ico'
+$outputPath = Join-Path -Path $repositoryRoot -ChildPath 'installer\app.ico'
 $wpfOutputPath = Join-Path -Path $repositoryRoot -ChildPath 'src\CloudflareR2Uploader.Wpf\Resources\app.ico'
 
 function New-RoundedRectanglePath {
@@ -153,4 +153,4 @@ if (-not (Test-Path -LiteralPath $wpfOutputDirectory -PathType Container)) {
 }
 Copy-Item -LiteralPath $outputPath -Destination $wpfOutputPath -Force
 
-Write-Host "Generated Saboreq brand icons: $outputPath and $wpfOutputPath"
+Write-Host "Generated brand icons: $outputPath and $wpfOutputPath"

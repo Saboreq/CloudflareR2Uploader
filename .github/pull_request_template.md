@@ -4,8 +4,8 @@ Describe the user-visible and architectural changes.
 
 ## Testing
 
-- [ ] Canonical `CloudflareR2Uploader.sln` Release build completed
-- [ ] Full .NET 10 automated test suite passed
+- [ ] `cargo fmt`, `cargo clippy` and `cargo test` are clean
+- [ ] `build/Build-Release.ps1` completed, if the build, installer or dependencies changed
 - [ ] Relevant manual smoke checks completed
 
 ## Screenshots
@@ -20,6 +20,6 @@ Add before/after screenshots for UI changes, or explain why none apply.
 
 ## Compatibility and hygiene
 
-- [ ] Changes preserve the .NET 10 SDK-style WPF/Core/Infrastructure/Platform architecture
+- [ ] Changes keep the Rust and Slint architecture: `core` and `r2` do not depend on the interface
 - [ ] Existing settings, credential, and multipart-state migration readers remain compatible
-- [ ] No generated `bin`, `obj`, `dist`, test-result, or release files are included
+- [ ] No generated `target`, `bin`, `obj`, `dist`, test-result, or release files are included

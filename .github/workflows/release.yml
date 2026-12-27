@@ -6,23 +6,34 @@ on:
       - v*.*.*
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 90
+    permissions:
+      # Only the last step, which creates the GitHub Release, receives the token.
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 10.0.x
+      - name: Install the Rust version from rust-toolchain.toml
+        shell: pwsh
+        run: rustup show active-toolchain || rustup toolchain install
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --version=6.7.1 --no-progress -y
@@ -52,7 +63,7 @@ jobs:
           }
           "version=$($Matches.version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "prerelease=$($Matches.version.Contains('-').ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Restore, build, test, and package
+      - name: Test, build, and package
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -71,6 +82,10 @@ jobs:
           }
           if ($env:UPDATE_PREFIX) { $parameters.UpdatePrefix = $env:UPDATE_PREFIX.Trim() }
           & .\build\Build-Release.ps1 @parameters
+      # Also builds the setup fixture that the release-script tests below need.
+      - name: Test the release rules and the .NET code
+        shell: pwsh
+        run: dotnet test .\CloudflareR2Uploader.sln -c Release --nologo -v:minimal
       - name: Test release-script security contracts
         shell: pwsh
         run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1

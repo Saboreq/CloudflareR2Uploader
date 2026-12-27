@@ -1,6 +1,6 @@
 # Releasing
 
-Release tags must be `vMAJOR.MINOR.PATCH` or a strict SemVer prerelease such as `v1.2.3-beta.1`. Release work requires Windows, the .NET 10 SDK with Windows desktop targeting, PowerShell 7+, and Inno Setup 6.7.1. `CloudflareR2Uploader.sln` is the only solution used by the release path.
+Release tags must be `vMAJOR.MINOR.PATCH` or a strict SemVer prerelease such as `v1.2.3-beta.1`. Release work requires Windows, Rust with the Visual Studio C++ build tools, PowerShell 7+, and Inno Setup 6.7.1. The tests of the release rules also need the .NET 10 SDK. A version with a hyphen becomes a prerelease on GitHub.
 
 ## Configure the trusted update source
 
@@ -12,22 +12,23 @@ Manifest signing authenticates the manifest and installer digest. It does not re
 
 ## Build and tag
 
-Before tagging, run the exact build/test/package entry point:
+1. Set `version` under `[workspace.package]` in `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, and move the entries in `CHANGELOG.md` under the new version. The tag has to match this version, otherwise the build stops.
+2. If dependencies changed, run `.\build\Write-ThirdPartyNotices.ps1` and read what it changed.
+3. Run the same build as the release workflow:
 
-```powershell
-.\build\Build-Release.ps1 -Version 1.2.3
-```
+   ```powershell
+   .\build\Build-Release.ps1
+   ```
 
-Confirm that every test passes, inspect `dist\CloudflareR2Uploader-v1.2.3-Setup.exe`, and confirm that `dist` contains exactly one release file. The payload must contain `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md`, and must contain no PFX, private key, generated manifest, or PDB. The script stamps versions through MSBuild properties and must leave the working tree clean.
+4. Try `dist\CloudflareR2Uploader-v<VERSION>-Setup.exe`. `dist` contains exactly one release file. The script itself checks that the setup contains only the program, `LICENSE`, `THIRD-PARTY-NOTICES.md`, the `licenses` folder and, for a build with updates, `update-source.json`. It also stops if the program needs the Visual C++ runtime, or states the wrong version.
+5. Merge, wait until CI is green on that commit, then create and push the tag:
 
-Push the reviewed commit, then create and push the tag:
+   ```powershell
+   git tag v1.2.3
+   git push origin v1.2.3
+   ```
 
-```powershell
-git tag v1.2.3
-git push origin v1.2.3
-```
-
-The tagged-release workflow validates the tag, restores, builds, and tests all ten .NET 10 projects, runs the PowerShell release-security harness, publishes the framework-dependent x64 WPF application, validates its payload, compiles the Inno Setup installer, and creates a GitHub Release containing only the setup EXE. Prerelease suffixes produce a prerelease.
+The tagged-release workflow validates the tag, runs the tests, builds and checks the program and the setup, runs the tests of the release rules and the PowerShell release-security harness, and creates a GitHub Release containing only the setup EXE. It never signs or publishes an update: the private key exists only on the publisher's PC.
 
 Verify a downloaded installer on Windows:
 
@@ -39,7 +40,17 @@ Verify a downloaded installer on Windows:
 
 Publish the exact reviewed GitHub Release asset with `deploy\Publish-CloudflareUpdate.ps1 -SkipBuild`. Pass the password-protected PFX path and the environment-variable name `UPDATE_SIGNING_CERTIFICATE_PASSWORD`; never pass the password value itself. Use the deployment guide's caller-side `try`/`finally` wrapper because parameter binding occurs before the script body and can otherwise bypass its internal cleanup.
 
-The publisher consumes the named password, validates release notes as at most 8,000 Unicode scalar values, snapshots the installer, signs through the shared .NET verifier, uploads the installer under a content-addressed `<sha256>-<installer-name>` key, and writes the signed `manifest.json` last. It streams authenticated R2 read-back through exact byte and time limits and performs bounded public HTTPS read-back of both installer and manifest before reporting success. Wrangler remains fixed at `wrangler@4.120.0`.
+The publisher consumes the named password, validates release notes as at most 8,000 Unicode scalar values, snapshots the installer, signs with the tool in `crates/update-signer`, uploads the installer under a content-addressed `<sha256>-<installer-name>` key, and writes the signed `manifest.json` last. It streams authenticated R2 read-back through exact byte and time limits and performs bounded public HTTPS read-back of both installer and manifest before reporting success. Wrangler remains fixed at `wrangler@4.120.0`.
+
+## Prereleases and the update channel
+
+A build from a tag looks for updates at the address in the repository variables. Everyone who has the app installed is offered whatever version the manifest there names, prereleases included. So do not publish a prerelease to the normal channel. Share it as a GitHub prerelease, and publish only the finished version. People with `2.0.0-rc.1` are then offered `2.0.0`.
+
+Versions 1.0.0 and 1.1.0 check the size and SHA-256 of the setup, but contain no public key and do not check the signature. Their users are protected by HTTPS and by who may write to the bucket until they have version 2.
+
+## Going back to an older version
+
+The app never offers an older version. To withdraw a bad release, publish a corrected higher version. A user can run the setup of an older version by hand; it replaces the program and keeps the data.
 
 ## Safe key rotation
 
