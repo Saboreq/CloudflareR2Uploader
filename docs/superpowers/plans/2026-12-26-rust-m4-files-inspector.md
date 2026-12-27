@@ -48,3 +48,19 @@ It ends when the preview closes or changes, when the window closes, after 20 sec
 
 - Alt+U, Alt+B and the other shortcuts of the whole window belong to the shell.
 - Exiting during a job stops it without a question. Partial downloads are removed; a move may leave objects in both places.
+
+## After the review
+
+- Selected objects (up to 100) are looked up again before a delete or download is planned, so the question shows current numbers.
+- Enter never confirms something that cannot be undone. The button has to be chosen.
+- After a job, the list is loaded again only if the same folder is open, and a newer selection stays.
+- Moving without changing the folder does nothing, also for keys with unusual spaces or slashes.
+- A delete request that was sent is not interrupted. "Cancel" takes effect between batches of 1,000.
+- JSON and XML that would grow beyond 8 MB when formatted are shown as they are. The preview process may use 1 GB at most.
+- Exiting asks about a running job before anything is stopped.
+- Shrunken pictures and pages are smoothed by the app, because the software renderer does not do it.
+- Known limit: a folder move that fails halfway leaves copies. The message says so and names both places.
+
+## Measured in CI on Windows
+
+Self test in one process with the fake server: 25 MB with a list, 26 MB with previews including PDF pages, 27 MB after they were closed.
