@@ -275,6 +275,30 @@ fn count_types(selection: &[Item]) -> Vec<TypeCount> {
         .collect()
 }
 
+/// Returns the picture in this size, in pixels of the screen. Enlarging is left to the renderer.
+fn shrink(picture: Image, width: f32, height: f32) -> Image {
+    let (width, height) = (
+        width.round().max(1.0) as u32,
+        height.round().max(1.0) as u32,
+    );
+    let Some(pixels) = picture.to_rgba8() else {
+        return picture;
+    };
+    if width >= pixels.width() || height >= pixels.height() {
+        return picture;
+    }
+    let source = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+        pixels.width(),
+        pixels.height(),
+        pixels.as_bytes(),
+    );
+    let Some(source) = source else {
+        return picture;
+    };
+    let small = image::imageops::resize(&source, width, height, image::imageops::Triangle);
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&small, width, height))
+}
+
 fn next_zoom(current: f32, larger: bool) -> f32 {
     let mut steps = ZOOM_STEPS.into_iter();
     if larger {
@@ -393,6 +417,7 @@ impl App {
         on!(on_open_preview, |app| app.open_preview());
         on!(on_turn_page, |app, by| app.turn_pdf_page(by));
         panel.on_next_zoom(next_zoom);
+        panel.on_image_at(shrink);
 
         let settings = self.settings();
         let width = match settings.details_panel_width {
@@ -911,6 +936,30 @@ mod tests {
                 "Folder 1 folder —"
             ]
         );
+    }
+
+    #[test]
+    fn a_shrunken_picture_is_smooth() {
+        // Black and white columns become grey.
+        let pixels: Vec<u8> = (0..100 * 100)
+            .flat_map(|index| {
+                if index % 2 == 0 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        let picture = Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&pixels, 100, 100));
+        let small = shrink(picture.clone(), 25.0, 25.0).to_rgba8().unwrap();
+        assert_eq!((small.width(), small.height()), (25, 25));
+        assert!(
+            small
+                .as_slice()
+                .iter()
+                .all(|pixel| (90..165).contains(&pixel.r))
+        );
+        assert_eq!(shrink(picture, 200.0, 200.0).size().width, 100);
     }
 
     #[test]

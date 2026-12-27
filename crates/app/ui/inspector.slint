@@ -105,6 +105,8 @@ export global Inspector {
     callback open-preview();
     callback turn-page(int);
     pure callback next-zoom(float, bool) -> float;
+    // The picture in exactly this size if it is smaller, because the renderer does not smooth it.
+    pure callback image-at(image, float, float) -> image;
 }
 
 export component Notice inherits VerticalLayout {
@@ -216,7 +218,7 @@ component PreviewBox inherits Rectangle {
                 y: (parent.content-height - self.height) / 2;
                 width: Inspector.image-width * root.scale * 1px;
                 height: Inspector.image-height * root.scale * 1px;
-                source: Inspector.image;
+                source: Inspector.image-at(Inspector.image, self.width / 1phx, self.height / 1phx);
                 image-fit: fill;
                 image-rendering: root.scale > 2 ? ImageRendering.pixelated : ImageRendering.smooth;
                 accessible-role: image;

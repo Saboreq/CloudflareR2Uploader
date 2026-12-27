@@ -340,10 +340,13 @@ impl SelfTest {
             .paths
             .update_dir()
             .join("CloudflareR2Uploader-v99.0.0-Setup.exe");
-        fs::write(&path, vec![8; setup.len()]).unwrap();
         self.until("the last question is gone", || app.dialog_title().is_none())
             .await;
-        pause(100).await;
+        // The app keeps the file locked until it is done with it.
+        self.until("the installer can be changed", || {
+            fs::write(&path, vec![8; setup.len()]).is_ok()
+        })
+        .await;
         app.install_update();
         self.until("the app asks a last time", asks).await;
         self.answer(0, "", false);
