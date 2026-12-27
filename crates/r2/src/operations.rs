@@ -18,6 +18,8 @@ use crate::{
 };
 
 const PAGE_SIZE: i32 = 1000;
+/// Up to this many selected objects are looked at again before something is done with them.
+const MOST_CHECKED: usize = 100;
 const DELETE_BATCH: usize = 1000;
 /// Larger objects have to be copied in parts.
 const SINGLE_COPY_LIMIT: u64 = 5 * multipart::GIB - 5 * multipart::MIB;
@@ -122,18 +124,25 @@ impl Connection {
         report: Report<'_>,
         cancel: &CancellationToken,
     ) -> Result<Plan> {
+        let is_small = selection.len() <= MOST_CHECKED;
+        self.find(selection, is_small, report, cancel).await
+    }
+
+    async fn find(
+        &self,
+        selection: &[Item],
+        look_again: bool,
+        report: Report<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Plan> {
         let mut plan = Plan::default();
         let mut seen = HashSet::new();
         for item in selection {
             if !item.is_folder {
-                if seen.insert(item.key.clone()) {
-                    plan.entries.push(Entry {
-                        key: item.key.clone(),
-                        size: item.size,
-                        modified: item.modified,
-                        etag: item.etag.clone(),
-                        relative: item.name.clone(),
-                    });
+                if seen.insert(item.key.clone())
+                    && let Some(entry) = self.current(item, look_again, cancel).await?
+                {
+                    plan.entries.push(entry);
                 }
                 continue;
             }
@@ -163,6 +172,37 @@ impl Connection {
         Ok(plan)
     }
 
+    /// A listed object as it is now. The list may be old, and an object may be gone. A large selection is
+    /// taken as listed, because this needs a request for each object.
+    async fn current(
+        &self,
+        item: &Item,
+        ask: bool,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Entry>> {
+        let mut entry = Entry {
+            key: item.key.clone(),
+            size: item.size,
+            modified: item.modified,
+            etag: item.etag.clone(),
+            relative: item.name.clone(),
+        };
+        if ask {
+            match self.details(&item.key, cancel).await {
+                Ok(details) => {
+                    entry.size = details.size;
+                    entry.modified = details.modified;
+                    entry.etag = details.etag;
+                }
+                Err(error) if error.is_not_found() => return Ok(None),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                // The operation itself will tell what is wrong.
+                Err(_) => {}
+            }
+        }
+        Ok(Some(entry))
+    }
+
     /// Deletes exactly the planned objects, not what was added since.
     pub async fn delete(
         &self,
@@ -173,11 +213,12 @@ impl Connection {
         let mut result = Deleted::default();
         for batch in plan.entries.chunks(DELETE_BATCH) {
             let keys: Vec<&str> = batch.iter().map(|entry| entry.key.as_str()).collect();
-            let failures = match self.delete_keys(&keys, cancel).await {
-                Err(Error::Cancelled) => {
-                    result.cancelled = true;
-                    break;
-                }
+            if cancel.is_cancelled() {
+                result.cancelled = true;
+                break;
+            }
+            // A batch that was sent is not interrupted, because nobody could tell what it deleted.
+            let failures = match self.delete_keys(&keys, &CancellationToken::new()).await {
                 // Earlier batches are gone already, so this must not hide their number.
                 Err(error) => {
                     let message = error.explain().to_string();
@@ -266,7 +307,8 @@ impl Connection {
             ));
         }
         let plan = self
-            .plan(std::slice::from_ref(item), report, cancel)
+            // As listed, so that an object that changed meanwhile is noticed and not moved.
+            .find(std::slice::from_ref(item), false, report, cancel)
             .await?;
         for (index, entry) in plan.entries.iter().enumerate() {
             report(Progress {

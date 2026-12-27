@@ -82,7 +82,9 @@ export component DialogLayer inherits Rectangle {
                 root.close(-1);
                 return accept;
             }
-            if event.text == "\n" && Dialogs.error == "" {
+            // What cannot be undone needs more than a key that was meant for something else.
+            if event.text == "\n" && Dialogs.error == "" && root.data.buttons.length > 0
+                && root.data.buttons[0].kind != ButtonKind.danger-filled {
                 root.close(0);
                 return accept;
             }

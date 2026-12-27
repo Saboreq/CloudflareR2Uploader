@@ -436,3 +436,46 @@ async fn previews_read_only_what_they_need() {
     assert!(matches!(preview("x.zip", 5).await, Preview::None(_)));
     assert!(f.server.log().is_empty());
 }
+
+/// The list may be older than the objects.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_counts_objects_as_they_are_now() {
+    let f = Fixture::new().await;
+    let cancel = CancellationToken::new();
+    f.server.put("a.txt", "1");
+    f.server.put("gone.txt", "1");
+    let connection = f.connect();
+    let listed = connection.list("", None, &cancel).await.unwrap().items;
+    f.server.put("a.txt", "12345");
+    let gone = listed.iter().find(|item| item.name == "gone.txt").unwrap();
+    let only = connection
+        .plan(std::slice::from_ref(gone), &|_| {}, &cancel)
+        .await
+        .unwrap();
+    connection.delete(&only, &|_| {}, &cancel).await.unwrap();
+    let plan = connection.plan(&listed, &|_| {}, &cancel).await.unwrap();
+    assert_eq!((plan.entries.len(), plan.total_bytes), (1, 5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_that_was_sent_is_counted_although_it_is_cancelled() {
+    let f = Fixture::new().await;
+    f.server.put("a.txt", "1");
+    f.server.set_rules([Rule::new(
+        "DeleteObjects",
+        Fault::Delay { milliseconds: 300 },
+    )]);
+    let cancel = CancellationToken::new();
+    let connection = f.connect();
+    let listed = connection.list("", None, &cancel).await.unwrap().items;
+    let plan = connection.plan(&listed, &|_| {}, &cancel).await.unwrap();
+    let stop = async {
+        while f.server.count("DeleteObjects") == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::join!(connection.delete(&plan, &|_| {}, &cancel), stop);
+    assert_eq!(result.unwrap().count, 1);
+    assert!(f.server.keys().is_empty());
+}

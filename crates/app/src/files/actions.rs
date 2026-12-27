@@ -25,6 +25,13 @@ use crate::{
 /// More lines than this are of no use in a message.
 const MOST_FAILURES: usize = 200;
 
+/// The list as it was when a job began.
+struct View {
+    generation: u64,
+    prefix: String,
+    selected: Vec<String>,
+}
+
 /// The bucket something was done in. The user may choose another one before it ends.
 #[derive(Clone)]
 struct Place {
@@ -149,10 +156,31 @@ impl App {
         self.tell(dialog);
     }
 
-    /// Loads the list again, unless the user went to another bucket.
-    fn reload_after(self: &Rc<Self>, generation: u64, select: Option<String>) {
-        if self.generation() == generation {
+    /// Loads the list again, unless the user went to another bucket or folder.
+    /// Leaves a selection alone that was made meanwhile, so that the next key never acts on something the
+    /// user did not choose.
+    fn reload_after(self: &Rc<Self>, began: &View, select: Option<String>) {
+        let now = self.current_view();
+        if now.generation != began.generation || now.prefix != began.prefix {
+            return;
+        }
+        if now.selected == began.selected {
             self.reload_files(select);
+        } else {
+            let [only] = &now.selected[..] else {
+                return self.reload_files(None);
+            };
+            self.reload_files(Some(only.clone()));
+        }
+    }
+
+    /// What the user looks at.
+    fn current_view(&self) -> View {
+        let selected = self.selected_items();
+        View {
+            generation: self.generation(),
+            prefix: self.files.prefix.borrow().clone(),
+            selected: selected.into_iter().map(|item| item.key).collect(),
         }
     }
 
@@ -173,6 +201,10 @@ impl App {
         loop {
             let reply = self.ask(dialog(&text, taken.take())).await?;
             if reply.button != 0 {
+                return None;
+            }
+            if !current.is_empty() && reply.text == first {
+                // Keys may contain spaces and slashes that would get lost, so this is not a new name.
                 return None;
             }
             text = reply.text.trim().to_owned();
@@ -207,7 +239,7 @@ impl App {
             return;
         };
         let prefix = self.files.prefix.borrow().clone();
-        let generation = self.generation();
+        let began = self.current_view();
         let app = self.clone();
         self.spawn(async move {
             let dialog = |text: &str, taken: Option<String>| {
@@ -240,9 +272,9 @@ impl App {
                 Ok(()) => {
                     app.show_success("Folder created");
                     app.record(place.record(Action::NewFolder, Outcome::Success, &folder));
-                    app.reload_after(generation, Some(folder));
+                    app.reload_after(&began, Some(folder));
                 }
-                Err(Error::Cancelled) => app.reload_after(generation, None),
+                Err(Error::Cancelled) => app.reload_after(&began, None),
                 Err(error) => {
                     app.show_failure("The folder could not be created", &error);
                 }
@@ -360,7 +392,7 @@ impl App {
         let Some(job) = self.begin_job(title) else {
             return;
         };
-        let generation = self.generation();
+        let began = self.current_view();
         let (connection, source) = (connection.clone(), item.clone());
         let (to, cancel, report) = (target.clone(), job.cancel.clone(), job.report());
         let result = self
@@ -385,7 +417,7 @@ impl App {
         }
         self.record(record);
         // The list changed in any case, because a part may have been done.
-        self.reload_after(generation, is_rename.then(|| target.clone()));
+        self.reload_after(&began, is_rename.then(|| target.clone()));
         match result {
             Ok(_) => self.show_success(if is_rename { "Renamed" } else { "Moved" }),
             Err(Error::Cancelled) => {
@@ -404,7 +436,19 @@ impl App {
                 } else {
                     "The move could not be completed"
                 };
-                self.show_failure(title, &error);
+                if item.is_folder {
+                    let message = format!(
+                        "{}\n\nNo object was lost, but some may now be in both places.",
+                        error.explain()
+                    );
+                    let places = format!("{}\n{target}", item.key);
+                    let mut dialog = Dialog::error(&error).subject(places);
+                    dialog.data.title = title.into();
+                    dialog.data.message = message.into();
+                    self.tell(dialog);
+                } else {
+                    self.show_failure(title, &error);
+                }
             }
         }
     }
@@ -419,14 +463,14 @@ impl App {
         let Some((connection, place)) = self.files_connection() else {
             return;
         };
-        let generation = self.generation();
+        let began = self.current_view();
         let app = self.clone();
         self.spawn(async move {
             let plan = app.plan(&connection, &selection).await;
             let Some(plan) = plan else { return };
             if plan.entries.is_empty() {
                 app.show_info("There was nothing left to delete");
-                app.reload_after(generation, None);
+                app.reload_after(&began, None);
                 return;
             }
             if app.settings().confirm_deletes {
@@ -457,7 +501,7 @@ impl App {
                 record.size = (!item.is_folder).then_some(item.size);
                 app.record(record);
             }
-            app.reload_after(generation, None);
+            app.reload_after(&began, None);
             let deleted = format!("{} deleted", amount(result.count, "object"));
             if !result.failures.is_empty() {
                 let message = format!(

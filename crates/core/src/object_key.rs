@@ -122,8 +122,7 @@ pub fn normalize_prefix(prefix: &str) -> String {
 }
 
 pub fn parent_prefix(prefix: &str) -> String {
-    let normalized = normalize_prefix(prefix);
-    let body = normalized.trim_end_matches('/');
+    let body = prefix.strip_suffix('/').unwrap_or(prefix);
     body.rfind('/')
         .map_or(String::new(), |slash| body[..=slash].to_owned())
 }
@@ -131,14 +130,13 @@ pub fn parent_prefix(prefix: &str) -> String {
 /// The name and prefix of every folder on the way to `prefix`, starting with the root.
 pub fn breadcrumbs(prefix: &str) -> Vec<(String, String)> {
     let mut result = vec![("Bucket root".to_owned(), String::new())];
-    let normalized = normalize_prefix(prefix);
     let mut current = String::new();
-    for part in normalized.split_terminator('/') {
+    // Every part counts, also an empty one, because "/x/" and "x/" are different folders.
+    for part in prefix.split_inclusive('/') {
         current.push_str(part);
-        current.push('/');
-        if !part.is_empty() {
-            result.push((part.to_owned(), current.clone()));
-        }
+        let name = part.trim_end_matches('/');
+        let name = if name.is_empty() { "/" } else { name };
+        result.push((name.to_owned(), current.clone()));
     }
     result
 }
@@ -293,5 +291,16 @@ mod tests {
         assert!(is_same_or_inside("photos/", "photos/2026/"));
         assert!(!is_same_or_inside("photos/", "archive/photos/"));
         assert!(!is_same_or_inside("photos/", "photos2/"));
+    }
+
+    #[test]
+    fn folders_with_unusual_names_have_their_own_parents() {
+        assert_eq!(parent_prefix("/x/y/"), "/x/");
+        assert_eq!(parent_prefix("/x/"), "/");
+        assert_eq!(parent_prefix("/"), "");
+        assert_eq!(parent_prefix("a//b/"), "a//");
+        let crumbs = breadcrumbs("/x/");
+        let prefixes: Vec<_> = crumbs.iter().map(|(_, prefix)| prefix.as_str()).collect();
+        assert_eq!(prefixes, ["", "/", "/x/"]);
     }
 }

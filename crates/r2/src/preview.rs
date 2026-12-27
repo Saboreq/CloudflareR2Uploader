@@ -148,7 +148,9 @@ fn format_text(kind: Kind, bytes: &[u8], truncated: bool) -> Preview {
     };
     let note = match (&formatted, kind) {
         (Some(_), _) => None,
-        (None, Kind::Json) => Some("This is not valid JSON, so the original text is shown."),
+        (None, Kind::Json) => {
+            Some("This JSON could not be formatted, so the original text is shown.")
+        }
         (None, _) => Some("This XML could not be formatted safely, so the original text is shown."),
     };
     Preview::Text {
@@ -186,6 +188,9 @@ fn decode(bytes: &[u8]) -> Option<String> {
     Some(text.replace('\0', "\u{FFFD}"))
 }
 
+/// Deep nesting would turn a small file into gigabytes of indentation.
+const MAX_FORMATTED: usize = 8 * 1024 * 1024;
+
 /// Adds line breaks and spaces only, so that numbers and names stay exactly as they are.
 fn format_json(source: &str) -> Option<String> {
     serde_json::from_str::<serde::de::IgnoredAny>(source).ok()?;
@@ -198,6 +203,9 @@ fn format_json(source: &str) -> Option<String> {
         result.extend(std::iter::repeat_n("  ", depth));
     };
     while let Some(c) = chars.next() {
+        if result.len() > MAX_FORMATTED {
+            return None;
+        }
         if in_text {
             result.push(c);
             match c {
@@ -258,6 +266,9 @@ fn format_xml(source: &str) -> Option<String> {
     let mut spaces = None;
     loop {
         let event = reader.read_event().ok()?;
+        if writer.get_ref().len() > MAX_FORMATTED {
+            return None;
+        }
         if let Event::Text(text) = &event
             && text.iter().all(u8::is_ascii_whitespace)
         {
@@ -372,5 +383,13 @@ mod tests {
         assert_eq!(decode(b"ab\0c"), None);
         assert_eq!(decode(&[1; 100]), None);
         assert_eq!(decode(b"").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn deep_nesting_does_not_grow() {
+        let deep = format!("{}1{}", "[".repeat(20_000), "]".repeat(20_000));
+        assert_eq!(text(Kind::Json, deep.as_bytes()), (deep.clone(), true));
+        let deep = format!("{}x{}", "<a>".repeat(20_000), "</a>".repeat(20_000));
+        assert_eq!(text(Kind::Xml, deep.as_bytes()), (deep.clone(), true));
     }
 }

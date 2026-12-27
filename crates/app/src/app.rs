@@ -600,9 +600,11 @@ impl App {
     /// Asks about everything an end of the app would cut off: unsaved settings, work on the Files page, and
     /// uploads. Returns false if the app has to stay.
     pub async fn settle_before_end(self: &Rc<Self>) -> bool {
+        // All questions first, because "Go back" must not come too late for anything.
         self.settle_settings().await
-            && self.stop_job_for_exit().await
+            && self.ask_about_job().await
             && self.stop_uploads_for_exit().await
+            && self.stop_job().await
     }
 
     pub async fn stop_uploads_for_exit(self: &Rc<Self>) -> bool {

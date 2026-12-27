@@ -90,6 +90,10 @@ impl App {
 
     /// Tells the visible page that it can be seen now.
     pub fn page_shown(self: &Rc<Self>) {
+        if self.page() != Page::Files {
+            // Pictures and the process that draws them are not needed on other pages.
+            self.release_preview();
+        }
         match self.page() {
             Page::Upload => {}
             Page::Files => self.files_shown(),

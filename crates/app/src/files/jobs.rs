@@ -138,9 +138,8 @@ impl App {
         self.job_changed();
     }
 
-    /// Asks before an exit cuts off a download, a move or something like it, and waits until it has
-    /// stopped. Between two objects it stops at once.
-    pub async fn stop_job_for_exit(self: &Rc<Self>) -> bool {
+    /// Asks before an exit cuts off a download, a move or something like it.
+    pub async fn ask_about_job(self: &Rc<Self>) -> bool {
         if !self.has_job() {
             return true;
         }
@@ -153,8 +152,13 @@ impl App {
             ("Go back", ButtonKind::Primary),
             ("Exit", ButtonKind::Danger),
         ]);
-        if self.ask(dialog).await.map(|reply| reply.button) != Some(1) {
-            return false;
+        self.ask(dialog).await.map(|reply| reply.button) == Some(1)
+    }
+
+    /// Stops the work and waits for its end.
+    pub async fn stop_job(self: &Rc<Self>) -> bool {
+        if !self.has_job() {
+            return true;
         }
         self.cancel_job();
         let start = Instant::now();
