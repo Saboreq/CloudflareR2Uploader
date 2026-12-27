@@ -84,6 +84,14 @@ jobs:
           name: cloudflare-r2-uploader-windows
           path: dist/CloudflareR2Uploader-v*-Setup.exe
           if-no-files-found: error
+      - name: Upgrade, go back, update, and uninstall
+        shell: pwsh
+        run: |
+          dotnet build crates/core/tests/dotnet -c Release -o target/dotnet
+          if ($LASTEXITCODE) { throw 'The .NET build failed.' }
+          $setup = (Get-Item dist/CloudflareR2Uploader-v*-Setup.exe).FullName
+          $version = [regex]::Match((Split-Path $setup -Leaf), '-v(.+)-Setup\.exe$').Groups[1].Value
+          .\tests\PowerShell\Test-InstallerUpgrade.ps1 -Setup $setup -Fixtures "$PWD/target/dotnet/Fixtures.exe" -ExpectedVersion $version
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
