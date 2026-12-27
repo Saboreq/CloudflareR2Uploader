@@ -186,6 +186,8 @@ async fn a_source_that_changes_during_a_move_is_not_deleted() {
     let slow = Fault::Delay { milliseconds: 300 };
     f.server.set_rules([Rule::new("HeadObject", slow)]);
     let connection = f.connect();
+    // The first request takes longer than the others.
+    connection.test(&never()).await.unwrap();
     let item = folder("old/");
     let (cancel, quiet) = (never(), quiet);
     let moving = connection.copy(&item, "new/", true, &quiet, &cancel);

@@ -2,6 +2,7 @@
 
 mod browsing;
 mod downloads;
+mod proxy;
 mod uploads;
 
 use std::{path::PathBuf, sync::Arc};
@@ -67,7 +68,13 @@ impl Fixture {
     fn connect_as(&self, id: &str, secret: &str) -> crate::error::Result<Connection> {
         let credentials = Credentials::new(id, secret);
         let profile = self.settings.active_profile();
-        Connection::new(profile, &credentials, &self.settings, self.log.clone())
+        Connection::new(
+            profile,
+            &credentials,
+            &self.settings,
+            self.log.clone(),
+            |_| None,
+        )
     }
 
     fn path(&self, name: &str) -> PathBuf {

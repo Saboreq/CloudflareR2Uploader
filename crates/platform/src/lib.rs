@@ -6,6 +6,7 @@
 #[cfg_attr(windows, path = "windows/mod.rs")]
 #[cfg_attr(not(windows), path = "other.rs")]
 mod imp;
+pub mod proxy;
 #[cfg(any(test, feature = "test-build"))]
 pub mod test_updates;
 pub mod update;

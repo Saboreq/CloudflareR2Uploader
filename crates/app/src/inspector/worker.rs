@@ -31,6 +31,7 @@ const LONGEST: u32 = 1600;
 /// Larger files are not previewed, so this only stops nonsense.
 const MAX_INPUT: u32 = 64 << 20;
 const MAX_MEMORY: u64 = 512 << 20;
+const MAX_PROCESS_MEMORY: usize = 1 << 30;
 const MAX_FACTS: usize = 64 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,10 @@ pub fn run_if_asked() -> bool {
 }
 
 fn serve() -> io::Result<()> {
+    // Files from a bucket may be made to use up all memory. Decoders have limits of their own, but Windows
+    // draws PDF files without one.
+    uploader_platform::limit_memory(MAX_PROCESS_MEMORY)
+        .map_err(|error| io::Error::other(error.to_string()))?;
     let (kind, bytes) = read_file(&mut io::stdin().lock())?;
     let (pages, wanted) = mpsc::channel();
     // Stdin closes when the app closes the preview or ends in any way. Then this process ends too, even

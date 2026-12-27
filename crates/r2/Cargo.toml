@@ -12,11 +12,11 @@ test-build = []
 
 [dependencies]
 aws-sdk-s3 = { version = "1", default-features = false, features = [
-    "default-https-client",
     "http-1x",
     "rt-tokio",
 ] }
-aws-smithy-runtime-api = "1"
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-aws-lc"] }
+aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
 bytes = "1"
 chrono.workspace = true
 http-body = "1"

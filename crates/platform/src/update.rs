@@ -42,6 +42,8 @@ const KEEP_DOWNLOADS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub enum Error {
     /// The server could not be reached or did not send the file.
     Network(String),
+    /// The proxy wants a name and password.
+    ProxyLogin,
     /// What the server sent, or what is on the disk, is not what the publisher signed.
     Rejected(&'static str),
     File(io::Error),
@@ -53,6 +55,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Network(text) => f.write_str(text),
+            Self::ProxyLogin => f.write_str("The proxy asks for a password."),
             Self::Rejected(text) => f.write_str(text),
             Self::File(error) => error.fmt(f),
         }
@@ -284,15 +287,11 @@ struct Body {
 impl Body {
     /// Follows redirects, but never to an address without HTTPS.
     async fn get(mut url: Url, version: &str) -> Result<Self> {
-        // The same as for R2.
-        let connector = Connector::builder()
-            .proxy_config(ProxyConfig::from_env())
-            .tls_provider(Provider::Rustls(CryptoMode::AwsLc))
-            .build();
         for _ in 0..=MAX_REDIRECTS {
             if !manifest::is_https_url(url.as_str()) {
                 return Err(Error::Rejected("An update address does not use HTTPS."));
             }
+            let connector = connector(&url).await?;
             let mut request = HttpRequest::empty();
             request
                 .set_uri(target(&url))
@@ -302,7 +301,7 @@ impl Body {
                 .insert("user-agent", format!("CloudflareR2Uploader/{version}"));
             let response = in_time(connector.call(request))
                 .await?
-                .map_err(|error| Error::Network(chain(&error)))?;
+                .map_err(|error| network(chain(&error)))?;
             match response.status().as_u16() {
                 200 => {
                     return Ok(Self {
@@ -350,6 +349,41 @@ impl Body {
     }
 }
 
+/// The way to one address. Each redirect may need another proxy.
+async fn connector(url: &Url) -> Result<Connector> {
+    let url = url.clone();
+    let proxy = tokio::task::spawn_blocking(move || proxy_for(&url))
+        .await
+        .map_err(|error| Error::Network(error.to_string()))?;
+    let config = match proxy {
+        Some(address) => {
+            ProxyConfig::https(address).map_err(|error| Error::Network(error.to_string()))?
+        }
+        None => ProxyConfig::disabled(),
+    };
+    Ok(Connector::builder()
+        .proxy_config(config)
+        .tls_provider(Provider::Rustls(CryptoMode::AwsLc))
+        .build())
+}
+
+fn proxy_for(url: &Url) -> Option<String> {
+    #[cfg(any(test, feature = "test-build"))]
+    if let Some(proxy) = crate::test_updates::proxy(url) {
+        return Some(proxy);
+    }
+    crate::proxy::for_url(url)
+}
+
+/// The HTTP layer gives only text for this.
+fn network(text: String) -> Error {
+    if text.contains("proxy authorization required") {
+        Error::ProxyLogin
+    } else {
+        Error::Network(text)
+    }
+}
+
 fn length(headers: &Headers) -> Option<u64> {
     headers.get("content-length")?.parse().ok()
 }
@@ -383,7 +417,7 @@ fn chain(error: &dyn std::error::Error) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::{net::TcpListener, sync::Mutex, thread::JoinHandle};
 
     use super::*;
     use crate::test_updates::{Key, Reply, Server};
@@ -510,6 +544,53 @@ mod tests {
         assert_eq!(release.server.requests().len(), before + 1);
         release.server.set(path, Reply::redirect(path));
         rejected(release.check().await, "circles");
+    }
+
+    /// Answers one CONNECT request, and returns it with what the client sends next.
+    fn proxy(answer: &'static str) -> (String, JoinHandle<(String, Vec<u8>)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::thread::spawn(move || {
+            let (mut connection, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                connection.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let answer = format!("HTTP/1.1 {answer} Test\r\n\r\n");
+            connection.write_all(answer.as_bytes()).unwrap();
+            let mut next = vec![0; 4096];
+            let length = connection.read(&mut next).unwrap_or(0);
+            next.truncate(length);
+            (String::from_utf8(request).unwrap(), next)
+        });
+        (address, seen)
+    }
+
+    /// The host names exist nowhere, so only the proxy can have been asked for them.
+    #[tokio::test]
+    async fn updates_go_through_the_proxy() {
+        let get = async |host: &str, proxy: String| {
+            crate::test_updates::use_proxy(host, proxy);
+            let url = Url::parse(&format!("https://{host}/manifest.json")).unwrap();
+            Body::get(url, "1.0.0").await.map(|body| body.received)
+        };
+        let (address, seen) = proxy("200");
+        let result = get("open.example.test", address).await;
+        assert!(matches!(result, Err(Error::Network(_))), "{result:?}");
+        let (request, next) = seen.join().unwrap();
+        assert!(request.starts_with("CONNECT open.example.test:443 HTTP/1.1\r\n"));
+        // A TLS handshake for the server behind the proxy.
+        assert_eq!(next[0], 0x16);
+        let name = b"open.example.test";
+        assert!(next.windows(name.len()).any(|part| part == name));
+
+        let (address, seen) = proxy("407");
+        let result = get("closed.example.test", address).await;
+        assert!(matches!(result, Err(Error::ProxyLogin)), "{result:?}");
+        let (_, next) = seen.join().unwrap();
+        assert!(next.is_empty());
     }
 
     #[tokio::test]

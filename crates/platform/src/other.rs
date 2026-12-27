@@ -208,6 +208,18 @@ pub mod notifications {
     }
 }
 
+pub(crate) mod proxy {
+    use crate::proxy::{Servers, Settings};
+
+    pub fn settings() -> Settings {
+        Settings::default()
+    }
+
+    pub fn automatic(_: &Settings, _: &str) -> Option<Servers> {
+        None
+    }
+}
+
 pub mod signature {
     use aws_lc_rs::{
         rsa::PublicKey,
@@ -252,4 +264,8 @@ pub mod window {
     pub fn system_is_dark() -> bool {
         true
     }
+}
+
+pub fn limit_memory(_: usize) -> Result<(), String> {
+    Ok(())
 }

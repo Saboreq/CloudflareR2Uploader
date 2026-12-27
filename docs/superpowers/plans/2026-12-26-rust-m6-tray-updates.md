@@ -13,6 +13,7 @@
 - [x] Single instance: a second copy never gets lost while the first one starts or ends.
 - [x] Updates: check, download, and installation, against a test server in the tests.
 - [x] `crates/update-signer`, checked against the .NET tool.
+- [x] The proxy settings of Windows, for R2 and for updates.
 - [ ] Settings page for updates (`App::refresh_updates` is empty until then).
 
 ## Choices
@@ -31,6 +32,13 @@
 - Test servers keep addresses with HTTPS. Only the last step, the connection, goes to a plain server on this PC, and only for host names of running test servers. So the test program checks addresses as strictly as a release.
 - The signing tool checks its own signature before it writes the manifest.
 - The signing tool ignores spaces at the end of the product name and description of the installer, because Inno Setup adds them. The .NET tool compares them exactly, although `Build-Release.ps1` already trims them.
+- **Proxy:** `uploader_platform::proxy::for_url` finds the proxy for one address: first the variables `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, then the setup script or detection of Windows, then the manual settings with their exceptions. The R2 engine gets it as a function, so it stays free of Windows code.
+- The proxy is looked up before each request, on a thread that may block. Open connections are kept while the answer stays the same. So a change in Windows applies to the next request.
+- Detection gets 3 seconds and a setup script 10. After that the manual settings count, or a direct connection. A failure is remembered for 2 minutes (detection) or 15 seconds (script). A late answer is used from the next request on.
+- A setup script gets only the host, not the name of the object.
+- This PC itself is never reached through a proxy, and nor is any address without HTTPS.
+- A proxy that wants a password gets one only from the address in the variable, such as `http://name:password@proxy:8080`. 1.x set no credentials for proxies either. The app then says that the proxy asks for a password, and does not try again.
+- Addresses of proxies are never logged, because they may contain a password.
 
 ## What CI should do
 
@@ -52,7 +60,11 @@
 10. **Setup by hand:** run the setup while the app is only in the tray. The app must close by itself.
 11. **Update:** needs two signed builds and a test channel. Check, download, "Later", then install, once with an upload running. The app must close, and the new version opens by itself.
 12. **Signing tool:** sign with a throwaway PFX made by OpenSSL as in `deploy/README.md`, and check the result with the .NET tool.
+13. **Proxy:** behind a real proxy, once each with a manual proxy, a setup script and automatic detection: test the connection, upload a file, check for updates. Add the R2 host to the exceptions while the app runs: the next request goes directly. Then use a proxy that needs a password: the app must say so.
+14. **Start without a proxy:** with "Automatically detect settings" on, which is the default, the status must change to "Connected" about as fast as with it off.
 
 ## Not finished
 
-- The app uses a proxy only if the environment variable `HTTPS_PROXY` names one, for updates and for R2. 1.x used the proxy from the settings of Windows.
+- If a setup script or the settings name several proxies, only the first one is used. There is no switch to the next one when it does not answer.
+- SOCKS proxies are not supported. A SOCKS entry in the settings of Windows or in a variable is ignored.
+- The app cannot sign in to a proxy with the Windows account.

@@ -467,6 +467,7 @@ impl App {
                 &draft.credentials(),
                 &draft.cleaned(),
                 self.log.clone(),
+                uploader_platform::proxy::for_url,
             )
         };
         let connection = match connection {

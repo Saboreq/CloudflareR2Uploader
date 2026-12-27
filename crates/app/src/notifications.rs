@@ -72,12 +72,18 @@ pub fn count(item: &Item) {
 
 /// Whether the upload failed because R2 could not be reached. The queue keeps only the text.
 fn is_offline(item: &Item) -> bool {
-    [Error::Dns, Error::Tls, Error::Timeout, Error::Network]
-        .iter()
-        .any(|error| {
-            let headline = error(String::new()).explain().headline;
-            item.error.starts_with(&headline)
-        })
+    let kinds = [
+        Error::Dns,
+        Error::Tls,
+        Error::Timeout,
+        Error::Network,
+        Error::Proxy,
+        Error::ProxyLogin,
+    ];
+    kinds.iter().any(|error| {
+        let headline = error(String::new()).explain().headline;
+        item.error.starts_with(&headline)
+    })
 }
 
 fn files(count: usize) -> String {

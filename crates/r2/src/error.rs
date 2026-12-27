@@ -27,6 +27,10 @@ pub enum Error {
     Timeout(String),
     /// The connection failed or ended early.
     Network(String),
+    /// The proxy could not be reached or refused the connection.
+    Proxy(String),
+    /// The proxy wants a name and password.
+    ProxyLogin(String),
     /// A local file could not be read or written.
     File(io::Error),
     /// Something this app checks itself. The text is for the user.
@@ -90,8 +94,8 @@ impl Error {
                     is(&TRANSIENT) || matches!(status, 408 | 429 | 500..)
                 }
             }
-            Self::Dns(_) | Self::Timeout(_) | Self::Network(_) => true,
-            Self::Cancelled | Self::Tls(_) | Self::Invalid(_) => false,
+            Self::Dns(_) | Self::Timeout(_) | Self::Network(_) | Self::Proxy(_) => true,
+            Self::Cancelled | Self::Tls(_) | Self::ProxyLogin(_) | Self::Invalid(_) => false,
             // A locked file may become free, but a missing one does not come back.
             Self::File(error) => !matches!(
                 error.kind(),
@@ -145,6 +149,15 @@ impl Error {
             Self::Network(_) => (
                 "The connection to R2 was lost",
                 "Check the network connection, then try again.".to_owned(),
+            ),
+            Self::Proxy(_) => (
+                "The connection through the proxy failed",
+                "Check the proxy in the network settings of Windows, then try again.".to_owned(),
+            ),
+            Self::ProxyLogin(_) => (
+                "The proxy asks for a password",
+                "This app cannot sign in to it. Ask your network administrator to allow connections to Cloudflare R2 without a password."
+                    .to_owned(),
             ),
             Self::File(error) => match error.kind() {
                 io::ErrorKind::NotFound => (
@@ -289,6 +302,8 @@ impl fmt::Display for Error {
             | Self::Tls(text)
             | Self::Timeout(text)
             | Self::Network(text)
+            | Self::Proxy(text)
+            | Self::ProxyLogin(text)
             | Self::Invalid(text) => f.write_str(text),
             Self::File(error) => error.fmt(f),
         }
@@ -334,7 +349,11 @@ where
 /// The HTTP layer gives only text for these.
 pub(crate) fn from_transport(text: String) -> Error {
     let lower = text.to_lowercase();
-    if lower.contains("dns error") || lower.contains("failed to lookup") {
+    if lower.contains("proxy authorization required") {
+        Error::ProxyLogin(text)
+    } else if lower.contains("tunnel error") {
+        Error::Proxy(text)
+    } else if lower.contains("dns error") || lower.contains("failed to lookup") {
         Error::Dns(text)
     } else if [
         "certificate",
@@ -405,6 +424,12 @@ mod tests {
             !from_transport("invalid peer certificate: UnknownIssuer".to_owned()).is_transient()
         );
         assert!(from_transport("dns error: no such host".to_owned()).is_transient());
+        let refused = "tunnel error: proxy authorization required";
+        assert!(!from_transport(refused.to_owned()).is_transient());
+        let unknown = "tunnel error: failed to create underlying connection: dns error";
+        let error = from_transport(unknown.to_owned());
+        assert!(matches!(error, Error::Proxy(_)), "{error:?}");
+        assert!(error.is_transient());
         let refused = "received fatal alert: HandshakeFailure";
         assert!(!from_transport(refused.to_owned()).is_transient());
         for dropped in [
