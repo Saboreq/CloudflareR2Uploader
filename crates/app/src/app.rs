@@ -25,7 +25,7 @@ use uploader_r2::{client::Connection, error::Error};
 use crate::{
     Layers, MainWindow, Theme as Colors, activity,
     dialogs::{self, Dialog},
-    files, notifications, settings, shell, toasts, tray, updates, upload,
+    files, inspector, notifications, settings, shell, toasts, tray, updates, upload,
 };
 
 thread_local! {
@@ -77,8 +77,8 @@ pub struct App {
     pub toasts: toasts::State,
     pub shell: shell::State,
     pub upload: upload::State,
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub files: files::State,
+    pub inspector: inspector::State,
     pub activity: activity::State,
     pub settings_page: settings::State,
     pub updates: updates::State,
@@ -139,6 +139,7 @@ impl App {
             shell: Default::default(),
             upload,
             files: Default::default(),
+            inspector: Default::default(),
             activity: Default::default(),
             settings_page: Default::default(),
             updates: Default::default(),
@@ -294,7 +295,6 @@ impl App {
         Connection::new(profile, &credentials, &settings, self.log.clone())
     }
 
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
@@ -321,7 +321,6 @@ impl App {
     }
 
     /// Adds an entry to the history without blocking the user interface.
-    #[allow(dead_code, reason = "used by the pages of later milestones")]
     pub fn record(&self, record: Record) {
         let (history, log) = (self.history.clone(), self.log.clone());
         self.handle.spawn_blocking(move || {
@@ -527,7 +526,8 @@ impl App {
     }
 
     fn close_requested(self: &Rc<Self>) {
-        if self.settings.borrow().close_to_tray || self.upload.queue.is_running() {
+        if self.settings.borrow().close_to_tray || self.upload.queue.is_running() || self.has_job()
+        {
             self.hide_window();
             self.notify_still_running();
         } else {
@@ -546,6 +546,7 @@ impl App {
             self.log.error("App.Window", &error.to_string());
         }
         self.window_changed();
+        self.release_preview();
     }
 
     // The end
@@ -562,7 +563,10 @@ impl App {
         let app = self.clone();
         self.spawn(async move {
             // Changes in the settings that are not saved, then uploads that are not finished.
-            if app.settle_settings().await && app.stop_uploads_for_exit().await {
+            if app.settle_settings().await
+                && app.stop_job_for_exit().await
+                && app.stop_uploads_for_exit().await
+            {
                 let _ = slint::quit_event_loop();
             } else {
                 app.exiting.set(false);

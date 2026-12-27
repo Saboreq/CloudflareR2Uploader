@@ -11,6 +11,7 @@ pub mod locale;
 #[cfg(feature = "test-build")]
 pub mod memory;
 pub mod notifications;
+pub mod pdf;
 pub mod shell;
 pub mod signature;
 pub mod startup;

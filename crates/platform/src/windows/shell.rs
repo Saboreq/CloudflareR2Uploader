@@ -35,3 +35,10 @@ pub fn open_url(url: &str) -> bool {
 pub fn open_folder(path: &Path) -> bool {
     path.is_dir() && execute(&HSTRING::from(path.as_os_str()), None)
 }
+
+/// Opens a picture or a PDF in the program the user has for it.
+pub fn open_document(path: &Path) -> bool {
+    path.is_file()
+        && crate::is_document(&path.to_string_lossy())
+        && execute(&HSTRING::from(path.as_os_str()), None)
+}

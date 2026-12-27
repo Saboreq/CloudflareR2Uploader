@@ -313,7 +313,8 @@ impl Settings {
         self.browser_sort_column = column.stored();
         self.browser_sort_direction = direction.stored();
         self.theme = self.theme().stored();
-        if !(0..=1).contains(&self.details_selected_tab) {
+        // 1.x knew two tabs and shows the first one for any other number.
+        if !(0..=2).contains(&self.details_selected_tab) {
             self.details_selected_tab = 0;
         }
         self.schema_version = self.schema_version.max(0);

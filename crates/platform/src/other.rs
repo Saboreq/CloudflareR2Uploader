@@ -162,6 +162,26 @@ pub mod memory {
     }
 }
 
+pub mod pdf {
+    use crate::{PdfError, PdfPage};
+
+    pub struct Document;
+
+    impl Document {
+        pub fn open(_: &[u8]) -> Result<Self, PdfError> {
+            Err(PdfError::Unreadable)
+        }
+
+        pub fn pages(&self) -> u32 {
+            0
+        }
+
+        pub fn render(&self, _: u32, _: u32) -> Result<PdfPage, PdfError> {
+            Err(PdfError::Unreadable)
+        }
+    }
+}
+
 pub mod shell {
     use std::path::Path;
 
@@ -170,6 +190,10 @@ pub mod shell {
     }
 
     pub fn open_folder(_: &Path) -> bool {
+        false
+    }
+
+    pub fn open_document(_: &Path) -> bool {
         false
     }
 }

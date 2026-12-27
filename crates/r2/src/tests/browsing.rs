@@ -304,7 +304,10 @@ async fn names_are_checked_against_files_and_folders() {
         .unwrap();
     assert_eq!(f.server.object("a/new folder/").unwrap().data.len(), 0);
     assert!(connection.create_folder("dir", &never()).await.is_err());
-    assert!(connection.create_folder("/", &never()).await.is_err());
+    for wrong in ["/", "/a/new", "a//new"] {
+        assert!(connection.create_folder(wrong, &never()).await.is_err());
+    }
+    assert!(f.server.object("a/new/").is_none());
 }
 
 #[tokio::test]

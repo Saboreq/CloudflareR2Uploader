@@ -169,9 +169,10 @@ impl App {
                 }
             });
         });
-        on!(on_open_logs, |app| app.open_folder(app.paths.log_dir()));
+        on!(on_open_logs, |app| app
+            .open_local_folder(app.paths.log_dir()));
         on!(on_open_data, |app| app
-            .open_folder(app.paths.root().to_owned()));
+            .open_local_folder(app.paths.root().to_owned()));
         on!(on_open_repository, |app| {
             if !shell::open_url(REPOSITORY) {
                 app.show_error("Windows could not open the browser");
@@ -188,7 +189,7 @@ impl App {
         push_updates(&form, self.update_progress());
     }
 
-    fn open_folder(self: &Rc<Self>, folder: std::path::PathBuf) {
+    fn open_local_folder(self: &Rc<Self>, folder: std::path::PathBuf) {
         if !shell::open_folder(&folder) {
             self.show_error("The folder could not be opened");
         }

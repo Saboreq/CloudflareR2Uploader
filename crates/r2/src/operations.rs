@@ -491,8 +491,10 @@ impl Connection {
     }
 
     pub async fn create_folder(&self, prefix: &str, cancel: &CancellationToken) -> Result<()> {
-        let key = object_key::normalize_prefix(prefix);
-        object_key::validate(key.trim_end_matches('/')).map_err(Error::Invalid)?;
+        let folder = prefix.trim_end_matches('/');
+        // A name that cannot be used is refused, because changing it would create the folder elsewhere.
+        object_key::validate(folder).map_err(Error::Invalid)?;
+        let key = format!("{folder}/");
         if self.name_exists(&key, cancel).await? {
             return Err(Error::invalid(
                 "A file or folder with that name already exists here.",

@@ -238,14 +238,28 @@ export component FileName {
         accessible-role: none;
     }
 
+    // Letters are not equally wide. The first try tells how much more has to go.
+    property <float> share: root.width / max(1px, whole.preferred-width);
+    trial := Text {
+        x: 0px;
+        y: 0px;
+        visible: false;
+        text: root.share >= 1 ? "" : Names.shorten(root.stem, root.tail, root.share);
+        font-size: root.size;
+        font-weight: root.weight;
+        accessible-role: none;
+    }
+
     Text {
         // Keeps this text out of the size of the component, which it depends on.
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
-        text: root.width >= whole.preferred-width ? whole.text
-            : Names.shorten(root.stem, root.tail, root.width / whole.preferred-width);
+        text: root.share >= 1 ? whole.text
+            : trial.preferred-width <= root.width ? trial.text
+            : Names.shorten(root.stem, root.tail,
+                root.share * 0.96 * (root.width / trial.preferred-width));
         color: root.color;
         font-size: root.size;
         font-weight: root.weight;

@@ -8,6 +8,7 @@ mod dialogs;
 mod files;
 mod files_in;
 mod fonts;
+mod inspector;
 mod notifications;
 mod settings;
 mod shell;
@@ -45,6 +46,10 @@ impl Setup {
 }
 
 fn main() {
+    // Before anything else, because the preview process must not touch settings or windows.
+    if inspector::worker::run_if_asked() {
+        return;
+    }
     if let Err(error) = run() {
         uploader_platform::dialogs::show_error(
             "Cloudflare R2 Uploader",
