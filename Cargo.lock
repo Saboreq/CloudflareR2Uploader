@@ -677,7 +677,6 @@ checksum = "b33b3f1538b755fbba5df590e4c5ac1e06b8217cb50bc7d8e887a0ff3464c864"
 dependencies = [
  "aws-smithy-async",
  "aws-smithy-http",
- "aws-smithy-http-client",
  "aws-smithy-observability",
  "aws-smithy-runtime-api",
  "aws-smithy-schema",
@@ -5673,6 +5672,7 @@ name = "uploader-r2"
 version = "2.0.0-rc.1"
 dependencies = [
  "aws-sdk-s3",
+ "aws-smithy-http-client",
  "aws-smithy-runtime-api",
  "bytes",
  "chrono",

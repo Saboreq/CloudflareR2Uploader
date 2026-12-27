@@ -289,7 +289,9 @@ impl App {
         let credentials = self
             .credentials(&profile.id)
             .unwrap_or_else(|| Credentials::new("", ""));
-        Connection::new(profile, &credentials, &settings, self.log.clone())
+        let find_proxy = uploader_platform::proxy::for_url;
+        let log = self.log.clone();
+        Connection::new(profile, &credentials, &settings, log, find_proxy)
     }
 
     #[allow(dead_code, reason = "used by the pages of later milestones")]
@@ -638,7 +640,7 @@ mod tests {
         let log = Arc::new(Log::new(directory.path(), 1));
         let credentials = Credentials::new("id", "secret");
         let settings = Settings::default();
-        assert!(Connection::new(&profile, &credentials, &settings, log).is_err());
+        assert!(Connection::new(&profile, &credentials, &settings, log, |_| None).is_err());
     }
 
     /// Another program may hold the file while the app starts.

@@ -8,6 +8,7 @@ pub mod error;
 pub mod links;
 pub mod operations;
 pub mod preview;
+mod proxy;
 pub mod queue;
 mod retry;
 #[cfg(test)]

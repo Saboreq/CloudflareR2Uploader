@@ -19,6 +19,7 @@ use url::Url;
 
 use crate::{
     error::{Error, Result},
+    proxy,
     retry::retry,
 };
 
@@ -74,11 +75,14 @@ fn is_secure(url: &Url) -> bool {
 }
 
 impl Connection {
+    /// `find_proxy` returns the address of the proxy for an address, or nothing for a direct connection. It
+    /// runs before each request on a thread that may block.
     pub fn new(
         profile: &BucketProfile,
         credentials: &Credentials,
         settings: &Settings,
         log: Arc<Log>,
+        find_proxy: impl Fn(&Url) -> Option<String> + Send + Sync + 'static,
     ) -> Result<Self> {
         let url = validate(profile, credentials)?;
         let timeouts = TimeoutConfig::builder()
@@ -91,6 +95,7 @@ impl Connection {
             .build();
         let config = Config::builder()
             .behavior_version(BehaviorVersion::latest())
+            .http_client(proxy::http_client(find_proxy))
             .region(Region::new("auto"))
             .endpoint_url(url.as_str().trim_end_matches('/'))
             .credentials_provider(aws_sdk_s3::config::Credentials::new(
