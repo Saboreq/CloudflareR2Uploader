@@ -19,7 +19,7 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  windows:
+  tests:
     runs-on: windows-latest
     timeout-minutes: 75
     defaults:
@@ -56,6 +56,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
           & target/dotnet/Fixtures.exe verify-signed target/exchange/signer
           if ($LASTEXITCODE) { throw 'The .NET app rejects a manifest signed by Rust.' }
+
+  programs:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install the Rust version from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
       - name: Release build
         run: |
           # One package at a time, because Cargo combines the features of packages that are built together.
