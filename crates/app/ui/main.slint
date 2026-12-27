@@ -305,12 +305,11 @@ export component MainWindow inherits Window {
         height: 100%;
     }
 
+    // In the middle, because the buttons of all pages are at the sides.
     ToastLayer {
-        x: root.width - self.width - 16px;
         y: 0px;
         width: min(380px, root.width - 32px);
-        // Above the buttons at the bottom of the settings.
-        height: root.height - 60px - (Layers.settings ? max(24px, (root.height - 690px) / 2) : 0px);
+        height: root.height - 60px;
     }
 
     for data in Dialogs.shown: DialogLayer {
