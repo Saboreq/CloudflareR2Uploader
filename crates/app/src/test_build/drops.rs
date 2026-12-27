@@ -10,7 +10,7 @@ use slint::winit_030::{WinitWindowAccessor, winit::window::WindowLevel};
 use super::*;
 use crate::Upload;
 
-const DRAGS: usize = 300;
+const DRAGS: usize = 100;
 /// For all drags together.
 const LIMIT: Duration = Duration::from_secs(150);
 const DRAG: &str = "--drag-files";

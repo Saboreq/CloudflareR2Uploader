@@ -79,7 +79,9 @@ impl App {
 
     /// Opens a page. Pages take their time to load only while they are visible.
     pub fn show_page(self: &Rc<Self>, page: Page) {
-        self.shell.page.set(page);
+        if self.shell.page.replace(page) != page {
+            self.clear_messages();
+        }
         self.refresh_shell();
         self.page_shown();
     }

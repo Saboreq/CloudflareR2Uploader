@@ -6,7 +6,7 @@ use slint::{ComponentHandle, Model, ModelRc, Timer, VecModel};
 
 use crate::{MainWindow, Toast, ToastKind, Toasts, app::App};
 
-const MOST: usize = 4;
+const MOST: usize = 2;
 
 #[derive(Default)]
 pub struct State {
@@ -57,6 +57,19 @@ impl App {
                 app.dismiss_toast(id);
             }
         });
+    }
+
+    /// Removes what belongs to the page the user has left. Errors stay until they were read.
+    pub fn clear_messages(&self) {
+        let items = &self.toasts.items;
+        for index in (0..items.row_count()).rev() {
+            if items
+                .row_data(index)
+                .is_some_and(|toast| toast.kind != ToastKind::Error)
+            {
+                items.remove(index);
+            }
+        }
     }
 
     fn dismiss_toast(&self, id: i32) {

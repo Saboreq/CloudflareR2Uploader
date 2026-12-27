@@ -9,7 +9,7 @@ description = "Windows features used by Cloudflare R2 Uploader."
 [features]
 # Lets a test server on this PC stand in for the one updates come from, and offers keys to sign with. Only
 # the separate test program may turn this on.
-test-build = ["dep:aws-lc-rs", "windows/Win32_System_ProcessStatus", "windows/Win32_UI_Input_KeyboardAndMouse"]
+test-build = ["dep:aws-lc-rs", "windows/Win32_System_ProcessStatus"]
 
 [dependencies]
 # Signs updates in tests. The R2 client brings it along in any case.

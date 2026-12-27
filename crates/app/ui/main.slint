@@ -305,11 +305,16 @@ export component MainWindow inherits Window {
         height: 100%;
     }
 
-    // In the middle, because the buttons of all pages are at the sides.
+    // Messages are above the bar at the bottom and in the middle of the page, but never on the inspector.
+    property <length> inspector-width: Shell.page == Page.files && !Layers.settings && (Files.inspector-open)
+        ? (Inspector.width * 1px).clamp(300px, max(300px, root.width - 420px)) : 0px;
+    property <length> bottom-bar: Layers.settings ? max(24px, (root.height - 690px) / 2) + 60px
+        : Shell.page == Page.files && Files.has-job ? 100px : 60px;
     ToastLayer {
+        x: (root.width - root.inspector-width - self.width) / 2;
         y: 0px;
-        width: min(380px, root.width - 32px);
-        height: root.height - 60px;
+        width: min(380px, root.width - root.inspector-width - 32px);
+        height: root.height - root.bottom-bar;
     }
 
     for data in Dialogs.shown: DialogLayer {

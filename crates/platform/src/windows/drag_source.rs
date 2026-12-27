@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -24,9 +24,6 @@ use windows::{
             Threading::GetCurrentThreadId,
         },
         UI::{
-            Input::KeyboardAndMouse::{
-                INPUT, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
-            },
             Shell::{
                 BHID_DataObject, ILFree, IShellItem, SHCreateItemFromIDList,
                 SHCreateShellItemArrayFromIDLists, SHParseDisplayName,
@@ -43,15 +40,17 @@ use windows::{
 #[implement(IDropSource)]
 struct Source {
     asked: Cell<u32>,
+    start: Instant,
 }
 
 impl IDropSource_Impl for Source_Impl {
     fn QueryContinueDrag(&self, _: BOOL, _: MODIFIERKEYS_FLAGS) -> HRESULT {
         self.asked.set(self.asked.get() + 1);
-        if self.asked.get() < 8 {
-            S_OK
-        } else {
+        let is_long = self.start.elapsed() > Duration::from_millis(200);
+        if self.asked.get() >= 8 && is_long {
             DRAGDROP_S_DROP
+        } else {
+            S_OK
         }
     }
 
@@ -86,6 +85,7 @@ pub fn drag(files: &[PathBuf], x: i32, y: i32) -> std::result::Result<bool, Stri
             let data = data?;
             let source = IDropSource::from(Source {
                 asked: Cell::new(0),
+                start: Instant::now(),
             });
             SetCursorPos(x, y)?;
             let is_done = Arc::new(AtomicBool::new(false));
@@ -111,7 +111,6 @@ pub fn drag(files: &[PathBuf], x: i32, y: i32) -> std::result::Result<bool, Stri
 /// Without a real mouse nothing moves, and the loop of a drag waits for messages.
 fn nudge(thread: u32, is_done: Arc<AtomicBool>) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        let mut step = 1;
         while !is_done.load(Ordering::Relaxed) {
             let mut info = GUITHREADINFO {
                 cbSize: size_of::<GUITHREADINFO>() as u32,
@@ -124,20 +123,7 @@ fn nudge(thread: u32, is_done: Arc<AtomicBool>) -> thread::JoinHandle<()> {
                         PostMessageW(Some(info.hwndCapture), WM_MOUSEMOVE, WPARAM(1), LPARAM(0));
                 }
             }
-            // Real input as well, there and back again.
-            let mut mouse = INPUT {
-                r#type: INPUT_MOUSE,
-                ..Default::default()
-            };
-            mouse.Anonymous.mi = MOUSEINPUT {
-                dx: step,
-                dwFlags: MOUSEEVENTF_MOVE,
-                ..Default::default()
-            };
-            step = -step;
-            // SAFETY: the structure is complete, and its size is right.
-            unsafe { SendInput(&[mouse], size_of::<INPUT>() as i32) };
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(30));
         }
     })
 }
