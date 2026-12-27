@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push stops the run of an older one, but never that of a milestone.
-  group: rust-${{ startsWith(github.event.head_commit.message, 'milestone ') && github.sha || github.ref }}
+  # Every pushed state gets a complete run.
+  group: rust-${{ github.sha }}
   cancel-in-progress: true
 
 env:

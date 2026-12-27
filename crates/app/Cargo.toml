@@ -61,3 +61,4 @@ tempfile.workspace = true
 
 [build-dependencies]
 slint-build = "~1.19"
+winresource = { version = "0.1", default-features = false }
