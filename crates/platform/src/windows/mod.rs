@@ -9,6 +9,7 @@ pub mod locale;
 #[cfg(feature = "test-build")]
 pub mod memory;
 pub mod notifications;
+pub(crate) mod proxy;
 pub mod shell;
 pub mod signature;
 pub mod startup;

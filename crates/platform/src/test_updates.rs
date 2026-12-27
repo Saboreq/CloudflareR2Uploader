@@ -31,6 +31,9 @@ use url::Url;
 /// The ports of running servers by host name.
 static PORTS: Mutex<Vec<(String, u16)>> = Mutex::new(Vec::new());
 
+/// Proxies by the host name they are used for.
+static PROXIES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
@@ -44,6 +47,18 @@ pub(crate) fn target(url: &Url) -> Option<String> {
         .query()
         .map_or_else(String::new, |query| format!("?{query}"));
     Some(format!("http://127.0.0.1:{port}{}{query}", url.path()))
+}
+
+/// Sends requests for `host` through a proxy, whatever Windows says.
+pub fn use_proxy(host: &str, address: String) {
+    lock(&PROXIES).push((host.to_owned(), address));
+}
+
+pub(crate) fn proxy(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    let proxies = lock(&PROXIES);
+    let (_, address) = proxies.iter().find(|(name, _)| name == host)?;
+    Some(address.clone())
 }
 
 /// A key that exists only as long as the test.

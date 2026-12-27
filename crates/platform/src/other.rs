@@ -156,6 +156,18 @@ pub mod notifications {
     }
 }
 
+pub(crate) mod proxy {
+    use crate::proxy::{Servers, Settings};
+
+    pub fn settings() -> Settings {
+        Settings::default()
+    }
+
+    pub fn automatic(_: &Settings, _: &str) -> Option<Servers> {
+        None
+    }
+}
+
 pub mod signature {
     use aws_lc_rs::{
         rsa::PublicKey,

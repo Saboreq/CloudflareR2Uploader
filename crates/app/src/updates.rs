@@ -75,6 +75,10 @@ pub enum Progress {
 fn explain(what: &str, error: &Error) -> String {
     let why = match error {
         Error::Network(_) => "Check the network connection, then try again.",
+        Error::ProxyLogin => {
+            "The proxy asks for a password, and this app cannot sign in to it. Ask your network \
+             administrator."
+        }
         Error::Rejected(_) => "The update did not pass the security checks.",
         Error::File(_) => "The file could not be saved on this PC.",
     };
