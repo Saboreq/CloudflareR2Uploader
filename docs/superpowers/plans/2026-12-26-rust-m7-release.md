@@ -86,3 +86,14 @@ Run the setup of 1.1.0. It installs into the same folder and reads the same data
 - A file that is tried again keeps its object key and its bucket profile. If the bucket name of that profile was corrected in the settings, the new name is used. Files for another profile are uploaded in a run of their own after the current one.
 - Copies made for "Open" are deleted when the app ends, or at the next start if they were still open then. They take at most 100 MB next to the newest one.
 - The keys of the whole window (Alt+U, Alt+B, Alt+A, Alt+O, Alt+D, Alt+P, Ctrl+comma, and Ctrl+O and Ctrl+Shift+O on the Upload page) are read from the window's own events, so they do not depend on the focus. They do nothing behind a question or the settings.
+
+## State
+
+Ready for testing. With 74ed3a8 all runs on Windows were green: CI 52555095742 and Rust 52555095714. The first one installed the published versions 1.0.0 and 1.1.0, upgraded both, went back to 1.1.0 and forward again, upgraded while version 1 was running, updated with `/UPDATE=1`, closed a running version 2, and uninstalled. The data stayed the same byte for byte in every upgrade, and all buckets were there at the end.
+
+Steps 2 to 4 of the owner's list are done. Still open:
+
+- The tests by hand above, and those in the plans of milestones 4 to 6. The most important: dragging from Explorer, which CI cannot do, the tray menu, notifications, sign-out, Narrator, and AltGr on a Polish keyboard.
+- Steps 5 to 12 of the owner's list. Nothing was tested against a real bucket or the real update address.
+- Removal of the .NET code, after parity is confirmed (step 10).
+- `ci.yml` also runs for this branch. Remove that when it is merged.
