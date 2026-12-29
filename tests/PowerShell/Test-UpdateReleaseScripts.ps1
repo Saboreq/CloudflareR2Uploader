@@ -1016,6 +1016,70 @@ function Test-PublisherReleaseNotesScalars {
     }
 }
 
+# A tool from GitHub instead of one built here. The fake cargo would show up in the log.
+function Test-PublisherReadyMadeSigner {
+    $temporary = New-TestDirectory 'ready-made-signer'
+    $originalPath = $env:PATH
+    $secretName = 'UPDATE_RELEASE_TEST_PASSWORD_' + [Guid]::NewGuid().ToString('N')
+    $secretValue = New-TestPassword
+    try {
+        $bin = Join-Path $temporary 'fake commands'
+        $log = Join-Path $temporary 'commands.log'
+        $installer = Join-Path $temporary 'Setup.exe'
+        $certificate = Join-Path $temporary 'signer.pfx'
+        $tool = Join-Path $temporary 'update-signer.exe'
+        Write-FakeCommands $bin
+        Write-GenuineInstallerPe $installer
+        New-EphemeralPfx $certificate $secretValue
+        Copy-Item -LiteralPath $realSigner -Destination $tool
+        $toolHash = (Get-FileHash -LiteralPath $tool -Algorithm SHA256).Hash
+        $env:PATH = $bin + [System.IO.Path]::PathSeparator + $originalPath
+        $env:UPDATE_RELEASE_TEST_LOG = $log
+        $env:UPDATE_RELEASE_TEST_REMOTE = Join-Path $temporary 'remote objects'
+        $env:UPDATE_RELEASE_TEST_BUCKET = 'test-bucket'
+        $env:UPDATE_RELEASE_TEST_MODE = 'normal'
+        $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
+        $parameters = @{
+            Version = $genuineInstallerVersion
+            BucketName = 'test-bucket'
+            PublicBaseUrl = 'https://updates.example.test'
+            SigningCertificatePath = $certificate
+            SigningCertificatePasswordEnvironmentVariable = $secretName
+            Prefix = 'updates'
+        }
+        $prebuilt = @{ SkipBuild = $true; InstallerPath = $installer }
+        foreach ($case in @(
+            @{ More = $prebuilt + @{ SignerPath = $tool }; Message = 'SignerPath and SignerSha256 must be supplied together.' },
+            @{ More = $prebuilt + @{ SignerSha256 = $toolHash }; Message = 'SignerPath and SignerSha256 must be supplied together.' },
+            @{ More = @{ SignerPath = $tool; SignerSha256 = $toolHash }; Message = 'SignerPath cannot be supplied unless SkipBuild is set.' },
+            @{ More = $prebuilt + @{ SignerPath = (Join-Path $temporary 'missing.exe'); SignerSha256 = $toolHash }; Message = 'SignerPath must name an existing EXE file.' },
+            @{ More = $prebuilt + @{ SignerPath = $tool; SignerSha256 = ('0' * 64) }; Message = 'The signing tool does not have the expected SHA-256.' }
+        )) {
+            $more = $case.More
+            [Environment]::SetEnvironmentVariable($secretName, $secretValue)
+            Invoke-ExpectFailure { & $publishScript @parameters @more } $case.Message
+            Assert-True ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($secretName))) 'A refused signing tool did not consume the password.'
+            Assert-True (-not (Test-Path -LiteralPath $log)) 'A refused signing tool started child work.'
+        }
+
+        [Environment]::SetEnvironmentVariable($secretName, $secretValue)
+        & $publishScript @parameters @prebuilt -SignerPath $tool -SignerSha256 $toolHash *> $null
+        Assert-True ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($secretName))) 'The ready-made signing tool left the password behind.'
+        $lines = @(Get-Content -LiteralPath $log)
+        Assert-True (@($lines | Where-Object { $_.StartsWith('cargo-', [StringComparison]::Ordinal) }).Count -eq 0) 'Cargo ran although a signing tool was supplied.'
+        Assert-True (@($lines | Where-Object { $_.EndsWith('|present', [StringComparison]::Ordinal) }).Count -eq 0) 'A command other than the signing tool received the password.'
+        Assert-True (@($lines | Where-Object { $_.StartsWith('r2-put-manifest|', [StringComparison]::Ordinal) }).Count -eq 1) 'The manifest was not published once.'
+        # The tool is free again.
+        Remove-Item -LiteralPath $tool -Force
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable($secretName, $null)
+        $env:PATH = $originalPath
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_REMOTE,Env:UPDATE_RELEASE_TEST_BUCKET,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
+    }
+}
+
 function Test-PublisherConsumesPasswordOnEveryFailure {
     $temporary = New-TestDirectory 'password-preflight'
     $originalPath = $env:PATH
@@ -1288,6 +1352,7 @@ Test-CallerWrapperClearsPasswordOnBindingFailure
 Test-PublisherRejectsInvalidInstallerMetadataBeforePublication
 Test-PublisherRejectsInstallerCertificateAliasesBeforeWork
 Test-PublisherReleaseNotesScalars
+Test-PublisherReadyMadeSigner
 Invoke-PublisherCase -Mode 'normal' -Existing 'absent' -ExpectSuccess $true
 Invoke-PublisherCase -Mode 'normal' -Existing 'same' -ExpectSuccess $true
 Invoke-PublisherCase -Mode 'normal' -Existing 'different' -ExpectSuccess $false

@@ -14,6 +14,9 @@ param(
     [string]$ReleaseNotes = '',
     [switch]$SkipBuild,
     [string]$InstallerPath,
+    # A signing tool that GitHub built, and the SHA-256 its CI run printed. Without them the tool is built here.
+    [string]$SignerPath,
+    [string]$SignerSha256,
     [ValidateRange(1, 300)]
     [int]$AuthenticatedReadTimeoutSeconds = 300
 )
@@ -27,6 +30,7 @@ try {
     $manifestRoot = $null
     $installerSourceLock = $null
     $installerSnapshotLock = $null
+    $signerLock = $null
     $validatedInstallerHash = $null
 
     $ErrorActionPreference = 'Stop'
@@ -398,6 +402,11 @@ try {
     if ([string]::IsNullOrWhiteSpace($SigningCertificatePath)) { throw 'SigningCertificatePath is required.' }
     if ([string]::IsNullOrWhiteSpace($SigningCertificatePasswordEnvironmentVariable)) { throw 'SigningCertificatePasswordEnvironmentVariable is required.' }
     $Prefix = $Prefix.Trim('/')
+    $useReadyMadeSigner = -not [string]::IsNullOrWhiteSpace($SignerPath)
+    if ($useReadyMadeSigner -ne (-not [string]::IsNullOrWhiteSpace($SignerSha256))) {
+        throw 'SignerPath and SignerSha256 must be supplied together.'
+    }
+    if ($useReadyMadeSigner -and -not $SkipBuild) { throw 'SignerPath cannot be supplied unless SkipBuild is set.' }
 
     $baseUri = $null
     if (-not [Uri]::TryCreate($PublicBaseUrl.Trim(), [UriKind]::Absolute, [ref]$baseUri) -or
@@ -429,12 +438,30 @@ try {
         throw 'The release installer is missing.'
     }
 
+    if ($useReadyMadeSigner) {
+        $signer = [System.IO.Path]::GetFullPath($SignerPath)
+        if (-not [string]::Equals([System.IO.Path]::GetExtension($signer), '.exe', [StringComparison]::OrdinalIgnoreCase) -or
+            -not (Test-Path -LiteralPath $signer -PathType Leaf)) {
+            throw 'SignerPath must name an existing EXE file.'
+        }
+        # Stays open until the end, so nobody can replace the tool after this check.
+        $signerLock = [System.IO.File]::Open(
+            $signer, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+        if ((Get-StreamSha256 $signerLock) -cne $SignerSha256.Trim().ToLowerInvariant()) {
+            throw 'The signing tool does not have the expected SHA-256.'
+        }
+    }
+
     # No child process can start before the installer/certificate path and byte guards above.
-    $cargo = @(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]
+    if (-not $useReadyMadeSigner) {
+        $cargo = @(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]
+    }
     $npx = @(Get-Command npx -CommandType Application -ErrorAction Stop)[0]
     $curl = @(Get-Command curl -CommandType Application -ErrorAction Stop)[0]
 
-    $signer = Build-UpdateSigner -RepositoryRoot $repositoryRoot -Cargo $cargo.Source
+    if (-not $useReadyMadeSigner) {
+        $signer = Build-UpdateSigner -RepositoryRoot $repositoryRoot -Cargo $cargo.Source
+    }
 
     if ($SkipBuild) {
         $installerSourceLock = [System.IO.File]::Open(
@@ -597,8 +624,10 @@ finally {
     $manifestRootValue = Get-Variable -Name manifestRoot -ValueOnly -ErrorAction SilentlyContinue
     $sourceLockValue = Get-Variable -Name installerSourceLock -ValueOnly -ErrorAction SilentlyContinue
     $snapshotLockValue = Get-Variable -Name installerSnapshotLock -ValueOnly -ErrorAction SilentlyContinue
+    $signerLockValue = Get-Variable -Name signerLock -ValueOnly -ErrorAction SilentlyContinue
     if ($null -ne $sourceLockValue) { $sourceLockValue.Dispose() }
     if ($null -ne $snapshotLockValue) { $snapshotLockValue.Dispose() }
+    if ($null -ne $signerLockValue) { $signerLockValue.Dispose() }
     if (-not [string]::IsNullOrWhiteSpace($publicationDirectoryValue) -and
         (Test-Path -LiteralPath $publicationDirectoryValue)) {
         Get-ChildItem -LiteralPath $publicationDirectoryValue -File -Force -ErrorAction SilentlyContinue |

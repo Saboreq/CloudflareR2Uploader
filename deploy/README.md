@@ -72,6 +72,8 @@ The script:
 - streams each authenticated R2 read-back through Wrangler with a five-minute timeout and an independent exact byte cap, deleting partial files on missing, oversized, failed, or interrupted reads;
 - performs a public HTTPS read-back of the installer and manifest, cache-busting the manifest request, and verifies both with the same verifier the application uses before reporting success.
 
+A PC without the C++ build tools can use the signing tool that CI built: download the artifact `update-signer` of a **CI** run on `main`, and pass `-SignerPath <path> -SignerSha256 <hash>` together with `-SkipBuild`. The hash is the one that run prints in the step **Print the checksum of the signing tool**. The script refuses any other file before it uses the key.
+
 For an already-built installer, pass `-SkipBuild -InstallerPath <path>`. The build must have used the same update URL, prefix, and public key; otherwise installed clients will not trust the channel.
 
 ## Safe key rotation

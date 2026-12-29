@@ -80,6 +80,18 @@ jobs:
       - name: Test release-script security contracts
         shell: pwsh
         run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1
+      # For publishing an update from a PC without the C++ build tools.
+      - name: Print the checksum of the signing tool
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash target/release/update-signer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "update-signer.exe SHA-256: $hash"
+      - name: Upload the signing tool
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: update-signer
+          path: target/release/update-signer.exe
+          if-no-files-found: error
       - name: Upload release package
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
