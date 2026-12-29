@@ -14,7 +14,7 @@ uploader-core = { path = "crates/core" }
 uploader-platform = { path = "crates/platform" }
 uploader-r2 = { path = "crates/r2" }
 
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 regex-lite = "0.1"
 serde = { version = "1", features = ["derive"] }
