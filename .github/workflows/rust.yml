@@ -78,10 +78,10 @@ jobs:
           Copy-Item target/release/fake-r2.exe package
       - name: Use the app and save screenshots
         run: |
-          $env:R2_TEST_DATA = "$PWD/target/self-test"
-          $app = Start-Process package/CloudflareR2Uploader-test.exe '--self-test', 'package/screenshots' -PassThru -RedirectStandardError target/self-test-errors.txt
+          $env:R2_TEST_DATA = "$env:RUNNER_TEMP/self-test"
+          $app = Start-Process package/CloudflareR2Uploader-test.exe '--self-test', 'package/screenshots' -PassThru -RedirectStandardError $env:RUNNER_TEMP/self-test-errors.txt
           $ended = $app.WaitForExit(300000)
-          Get-Content package/screenshots/self-test.txt, target/self-test-errors.txt -ErrorAction Continue
+          Get-Content package/screenshots/self-test.txt, $env:RUNNER_TEMP/self-test-errors.txt -ErrorAction Continue
           if (-not $ended) { $app.Kill(); throw 'The self test did not end.' }
           if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
       # The desktop of the build machine is not always fit for this, so it is only a hint, and only on request.
@@ -89,7 +89,7 @@ jobs:
         if: ${{ inputs.extras }}
         continue-on-error: true
         run: |
-          $env:R2_TEST_DATA = "$PWD/target/drops"
+          $env:R2_TEST_DATA = "$env:RUNNER_TEMP/drops"
           $app = Start-Process package/CloudflareR2Uploader-test.exe '--self-test', 'package/drops', '--only', 'drops' -PassThru
           $ended = $app.WaitForExit(240000)
           Get-Content package/drops/self-test.txt -ErrorAction Continue
@@ -97,7 +97,7 @@ jobs:
           if ($app.ExitCode) { throw "The drag test failed with code $($app.ExitCode)." }
       - name: End the session like Windows does
         run: |
-          $env:R2_TEST_DATA = "$PWD/target/end-session"
+          $env:R2_TEST_DATA = "$env:RUNNER_TEMP/end-session"
           $app = Start-Process package/CloudflareR2Uploader-test.exe '--end-session', '--background' -PassThru
           if (-not $app.WaitForExit(30000)) { $app.Kill(); throw 'The app did not end.' }
           if ($app.ExitCode) { throw "The app ended with code $($app.ExitCode)." }
@@ -173,7 +173,7 @@ jobs:
           # The OpenGL renderer would be preferred, and needs far more memory.
           if ((cargo tree -p uploader-app -e normal --locked | Out-String) -match 'femtovg|glutin') { throw 'The OpenGL renderer is part of the program.' }
           if ($normal.IndexOf('opengl32', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'The program uses OpenGL.' }
-          $env:R2_TEST_DATA = "$PWD/target/must-stay-empty"
+          $env:R2_TEST_DATA = "$env:RUNNER_TEMP/must-stay-empty"
           New-Item -ItemType Directory $env:R2_TEST_DATA | Out-Null
           foreach ($launch in '--background', '--show') {
             $app = Start-Process package/CloudflareR2Uploader.exe $launch -PassThru

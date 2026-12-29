@@ -113,10 +113,10 @@ jobs:
           key: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       - name: Make throwaway keys for the test of the signing tool
-        run: .\tests\PowerShell\New-SignerTestKeys.ps1 -Folder target/signer-keys
+        run: .\tests\PowerShell\New-SignerTestKeys.ps1 -Folder $env:RUNNER_TEMP/signer-keys
       - name: Test
         env:
-          SIGNER_TEST_KEYS: ${{ github.workspace }}/target/signer-keys
+          SIGNER_TEST_KEYS: ${{ runner.temp }}/signer-keys
         run: cargo test --workspace --locked
       # Only the packages of others: our own code is compiled in every run.
       - name: Leave our own code out of the cache

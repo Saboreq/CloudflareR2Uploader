@@ -468,6 +468,10 @@ SOFTWARE.
                     Regex.Count(workflow, "actions/cache/save@"),
                     Regex.Count(workflow, "- name: Keep the compiled packages for the next run\n"));
             }
+            foreach (string workflow in new[] { ci, rust })
+                Assert.IsFalse(
+                    Regex.IsMatch(workflow, @"target/(?!release/)", RegexOptions.CultureInvariant),
+                    "Test data in the target folder would be cached, and still be there in the next run.");
             Assert.IsTrue(Regex.Count(rust, @"!inputs\.full") >= 3, "The programs of a release are checked without a cache.");
 
             string release = ReadRepositoryFile(".github", "workflows", "release.yml");
