@@ -46,7 +46,7 @@ It ends when the preview closes or changes, when the window closes, after 20 sec
 
 ## Not finished
 
-- Exiting during a job stops it without a question. Partial downloads are removed; a move may leave objects in both places.
+- An exit during a job asks first. A move that is stopped may leave objects in both places.
 
 ## After the review
 
@@ -63,3 +63,7 @@ It ends when the preview closes or changes, when the window closes, after 20 sec
 ## Measured in CI on Windows
 
 Self test in one process with the fake server: 25 MB with a list, 26 MB with previews including PDF pages, 27 MB after they were closed.
+
+## State
+
+Ready for testing. The code was tested on Windows in CI with ed879bc (run 52549038508): unit tests and the whole self test.
