@@ -630,9 +630,14 @@ if ($verb -eq 'get') {
         exit 1
     }
     if (-not (Test-Path -LiteralPath $remotePath -PathType Leaf)) {
-        # Exactly what Wrangler 4.120.0 writes on Windows, with its colours.
+        # Exactly the bytes of Wrangler 4.120.0: a cross in Windows Terminal, and an X in other windows.
         $e = [char]27
-        [Console]::Error.WriteLine("$e[31mX $e[41;31m[$e[41;97mERROR$e[41;31m]$e[0m $e[1mThe specified key does not exist.$e[0m")
+        $cross = if ($env:UPDATE_RELEASE_TEST_MODE -eq 'normal') { [char]0x2718 } else { 'X' }
+        $line = "$e[31m$cross $e[41;31m[$e[41;97mERROR$e[41;31m]$e[0m $e[1mThe specified key does not exist.$e[0m`n"
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($line)
+        $errorStream = [Console]::OpenStandardError()
+        $errorStream.Write($bytes, 0, $bytes.Length)
+        $errorStream.Flush()
         exit 1
     }
 

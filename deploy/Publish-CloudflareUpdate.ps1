@@ -208,6 +208,8 @@ try {
             $startInfo.CreateNoWindow = $true
             $startInfo.RedirectStandardOutput = $true
             $startInfo.RedirectStandardError = $true
+            # Otherwise the code page of the window garbles the cross that Wrangler writes in Windows Terminal.
+            $startInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
             $wranglerArguments = @(
                 '--yes', 'wrangler@4.120.0', 'r2', 'object', 'get',
                 $ObjectPath, '--remote', '--pipe')
