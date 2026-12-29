@@ -102,6 +102,17 @@ pub fn amount(number: usize, one: &str) -> String {
     }
 }
 
+/// The way to `prefix`, starting with the bucket.
+pub fn crumbs(prefix: &str, bucket: String) -> ModelRc<Crumb> {
+    let mut crumbs = object_key::breadcrumbs(prefix);
+    crumbs[0].0 = bucket;
+    let crumbs = crumbs.into_iter().map(|(name, prefix)| Crumb {
+        name: name.into(),
+        prefix: prefix.into(),
+    });
+    ModelRc::from(Rc::new(crumbs.collect::<VecModel<_>>()))
+}
+
 pub fn file_kind(item: &Item) -> FileKind {
     if item.is_folder {
         return FileKind::Folder;
@@ -558,13 +569,7 @@ impl App {
         let page = window.global::<Files>();
         let settings = self.settings();
         let prefix = state.prefix.borrow();
-        let mut crumbs = object_key::breadcrumbs(&prefix);
-        crumbs[0].0 = settings.active_profile().display_name();
-        let crumbs = crumbs.into_iter().map(|(name, prefix)| Crumb {
-            name: name.into(),
-            prefix: prefix.into(),
-        });
-        page.set_crumbs(ModelRc::from(Rc::new(crumbs.collect::<VecModel<_>>())));
+        page.set_crumbs(crumbs(&prefix, settings.active_profile().display_name()));
         let pages = state.pages.borrow();
         page.set_can_go_back(!state.visited.borrow().is_empty());
         page.set_can_go_up(!prefix.is_empty());

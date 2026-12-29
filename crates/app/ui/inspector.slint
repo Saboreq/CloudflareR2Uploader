@@ -115,6 +115,7 @@ export component Notice inherits VerticalLayout {
     in property <string> title;
     in property <string> text;
     in property <string> action;
+    in property <int> layer: 0;
     callback clicked();
 
     alignment: center;
@@ -155,6 +156,7 @@ export component Notice inherits VerticalLayout {
 
         Button {
             text: root.action;
+            layer: root.layer;
             clicked => {
                 root.clicked();
             }

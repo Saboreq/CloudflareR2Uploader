@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use super::*;
-use crate::{RowState, Upload, UploadRow};
+use crate::{Folders, RowState, Upload, UploadRow};
 
 impl SelfTest {
     pub fn rows(&self) -> Vec<UploadRow> {
@@ -29,6 +29,7 @@ impl SelfTest {
         page.set_dragging(true);
         self.shot("upload-empty-drag").await;
         page.set_dragging(false);
+        self.choosing_a_folder().await;
 
         // A failure, a conflict, slow parts, and names in several scripts.
         page.invoke_set_prefix("assets/builds".into());
@@ -195,6 +196,91 @@ impl SelfTest {
         self.stopping_for_an_exit().await;
     }
 
+    /// Walks through the folders of the bucket to say where files go.
+    async fn choosing_a_folder(&self) {
+        let window = self.window();
+        let page = window.global::<Upload>();
+        let picker = window.global::<Folders>();
+        let layers = window.global::<crate::Layers>();
+        let names = || -> Vec<String> {
+            let rows = picker.get_rows();
+            rows.iter().map(|row| row.name.to_string()).collect()
+        };
+        let is_at = |prefix: &str| {
+            let crumbs = picker.get_crumbs();
+            !picker.get_loading() && crumbs.iter().last().unwrap().prefix == prefix
+        };
+        page.invoke_set_prefix("".into());
+        page.invoke_choose_folder();
+        self.until("the folders of the bucket are listed", || {
+            is_at("") && names().contains(&"releases".to_owned())
+        })
+        .await;
+        self.check_names("the choice of a folder");
+        self.shot("upload-folders").await;
+
+        // With the keyboard: down to the folder, into it, back out of it, and in again.
+        let index = names().iter().position(|name| name == "releases").unwrap();
+        for _ in 0..index {
+            self.press(Key::DownArrow);
+        }
+        self.press(Key::Return);
+        self.until("Enter opens a folder", || {
+            is_at("releases/") && names().contains(&"1.7.5".to_owned())
+        })
+        .await;
+        self.shot("upload-folders-inside").await;
+        self.press(Key::Backspace);
+        self.until("Backspace leaves it", || is_at("")).await;
+        assert_eq!(picker.get_cursor(), index as i32, "it is still selected");
+        self.press(Key::Escape);
+        self.until("Escape closes the choice", || !layers.get_folders())
+            .await;
+        assert_eq!(page.get_destination(), "test-bucket/");
+
+        page.invoke_choose_folder();
+        self.until("it opens again", || is_at("")).await;
+        picker.invoke_go_to("releases/1.7.5/".into());
+        self.until("a folder in a folder is open", || is_at("releases/1.7.5/"))
+            .await;
+        picker.invoke_edited("a/b".into());
+        assert!(!picker.get_name_error().is_empty());
+        self.shot("upload-folders-error").await;
+        picker.invoke_choose();
+        assert!(layers.get_folders(), "a wrong name is not used");
+        picker.invoke_edited("new one".into());
+        assert_eq!(picker.get_target(), "test-bucket/releases/1.7.5/new one/");
+        picker.invoke_choose();
+        assert!(!layers.get_folders());
+        assert_eq!(
+            page.get_destination(),
+            "test-bucket/releases/1.7.5/new one/"
+        );
+
+        // It opens where files go now, also if that folder does not exist yet.
+        let denied = Fault::Error {
+            status: 403,
+            code: "AccessDenied".to_owned(),
+        };
+        self.server
+            .set_rules([Rule::new("ListObjectsV2", denied).times(1)]);
+        page.invoke_choose_folder();
+        self.until("a failure is explained", || {
+            !picker.get_problem().is_empty()
+        })
+        .await;
+        self.shot("upload-folders-failed").await;
+        picker.invoke_refresh();
+        self.until("the next try works", || {
+            is_at("releases/1.7.5/new one/") && picker.get_problem().is_empty()
+        })
+        .await;
+        self.small_shot("upload-folders-small").await;
+        picker.invoke_cancel();
+        self.server.set_faults(Faults::default());
+        page.invoke_set_prefix("".into());
+    }
+
     /// "To:" names the bucket and the key a file really has.
     async fn destination_of_a_retry(&self) {
         let window = self.window();
@@ -266,8 +352,8 @@ impl SelfTest {
             .await;
         self.check_names("the Upload page with files");
 
-        // Bucket, Settings, three pages, Files, Folder, Edit.
-        self.tab(8).await;
+        // Bucket, Settings, three pages, Files, Folder, Choose folder, Edit.
+        self.tab(9).await;
         self.shot("upload-keyboard").await;
         self.press(Key::Return);
         self.until("Enter opens the destination", || page.get_editing())

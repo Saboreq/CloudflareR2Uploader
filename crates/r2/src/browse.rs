@@ -13,6 +13,8 @@ use crate::{
 };
 
 const PAGE_SIZE: i32 = 250;
+/// The most that R2 sends at once.
+const LARGE_PAGE_SIZE: i32 = 1000;
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Default)]
@@ -58,6 +60,26 @@ impl Connection {
         token: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<Page> {
+        self.list_page(prefix, token, PAGE_SIZE, cancel).await
+    }
+
+    /// Like `list`, with large pages for callers that read all of them.
+    pub async fn list_many(
+        &self,
+        prefix: &str,
+        token: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<Page> {
+        self.list_page(prefix, token, LARGE_PAGE_SIZE, cancel).await
+    }
+
+    async fn list_page(
+        &self,
+        prefix: &str,
+        token: Option<&str>,
+        size: i32,
+        cancel: &CancellationToken,
+    ) -> Result<Page> {
         let response = self
             .retry("Browser.List", cancel, async || {
                 let request = self
@@ -66,7 +88,7 @@ impl Connection {
                     .bucket(self.bucket())
                     .prefix(prefix)
                     .delimiter("/")
-                    .max_keys(PAGE_SIZE)
+                    .max_keys(size)
                     .set_continuation_token(token.map(str::to_owned));
                 Ok(request.send().await?)
             })

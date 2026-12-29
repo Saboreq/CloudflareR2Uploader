@@ -8,6 +8,7 @@ The app is rewritten in Rust with Slint. It upgrades version 1 in place and keep
 
 ### Added
 
+- "Choose folder" on the Upload page: walk through the folders of the bucket, however deep they are, and pick the one files go to, or make a new one inside it.
 - The upload queue uses all the space on its page, the whole page accepts files, and the options for the destination are out of the way until needed.
 - Notifications about finished uploads, failed uploads and connection problems. The settings for them existed, but did nothing.
 - A check of licences and known flaws of all dependencies in CI, and the full licence texts in the installer.

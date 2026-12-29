@@ -41,6 +41,9 @@ async fn a_folder_is_listed_in_pages() {
     assert_eq!(sizes, [249, 250, 102]);
     assert_eq!(names[0], ("000".to_owned(), false));
     assert!(names.contains(&("sub".to_owned(), true)));
+
+    let all = connection.list_many("many/", None, &never()).await.unwrap();
+    assert_eq!((all.items.len(), all.next), (601, None));
 }
 
 #[tokio::test]

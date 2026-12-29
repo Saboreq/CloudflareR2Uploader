@@ -136,9 +136,9 @@ pub fn accept(window: &MainWindow, app: &Rc<App>) {
 }
 
 impl App {
-    /// Does nothing while a question or the settings are in front of the page.
+    /// Does nothing while something is in front of the page.
     pub fn use_shortcut(self: &Rc<Self>, shortcut: Shortcut) {
-        if !self.dialogs.is_empty() || self.are_settings_open() {
+        if !self.dialogs.is_empty() || self.are_settings_open() || self.are_folders_open() {
             return;
         }
         match shortcut {

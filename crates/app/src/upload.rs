@@ -389,6 +389,7 @@ impl App {
         on!(on_show_error, |app, id| app.show_upload_error(id as ItemId));
         on!(on_set_prefix, |app, text| app
             .change_destination(|to| to.prefix = text.into()));
+        on!(on_choose_folder, |app| app.show_folders());
         on!(on_set_object_name, |app, text| app
             .change_destination(|to| to.name = text.into()));
         on!(on_set_overwrite, |app, index| app.change_destination(
@@ -421,6 +422,15 @@ impl App {
     fn change_destination(&self, change: impl FnOnce(&mut Destination)) {
         change(&mut self.upload.destination.borrow_mut());
         self.apply_destination();
+    }
+
+    /// The folder files go to now.
+    pub fn destination_prefix(&self) -> String {
+        self.upload_settings().key_prefix
+    }
+
+    pub fn set_destination_prefix(&self, prefix: String) {
+        self.change_destination(|to| to.prefix = prefix);
     }
 
     /// Takes the destination from the settings again.

@@ -39,9 +39,10 @@ export global Theme {
 }
 
 // Which layer takes keyboard input. Controls below an open dialog cannot be reached.
-// 0 is a page, 1 the settings, and 2 a dialog. Controls have a property `layer` for this.
+// 0 is a page, 1 the settings or the choice of a folder, and 2 a dialog. Controls have a property `layer` for this.
 export global Layers {
     in property <bool> settings;
+    in property <bool> folders;
     in property <bool> dialog;
-    out property <int> top: root.dialog ? 2 : root.settings ? 1 : 0;
+    out property <int> top: root.dialog ? 2 : root.settings || root.folders ? 1 : 0;
 }

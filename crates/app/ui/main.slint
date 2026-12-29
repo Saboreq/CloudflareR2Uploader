@@ -1,11 +1,12 @@
 import { Theme, Layers } from "theme.slint";
 import { Icons } from "icons.slint";
 import {
-    Icon, IconButton, Button, ButtonKind, ComboBox, Label, Clickable, CountPill, Names
+    Icon, IconButton, Button, ButtonKind, ComboBox, Label, Clickable, CountPill, Names, Crumb
 } from "controls.slint";
 import { DialogLayer, ToastLayer, Dialogs, Toasts, Toast, ToastKind, DialogData, DialogButton } from "dialogs.slint";
 import { UploadPage, Upload, UploadRow, RowState } from "upload.slint";
-import { FilesPage, Files, Crumb } from "files.slint";
+import { FilesPage, Files } from "files.slint";
+import { FolderPicker, Folders, FolderRow } from "folders.slint";
 import { ActivityPage, Activity, ActivityRow, ActivityField, ActivityKind, ActivityTone } from "activity.slint";
 import {
     SettingsPage, SettingsForm, SettingsValues, SettingsBucket, SettingsSection, ConnectionTest
@@ -15,6 +16,7 @@ import {
 } from "inspector.slint";
 // Everything Rust uses, one line per page.
 export { Files, Crumb }
+export { Folders, FolderRow }
 export { Inspector, FileRow, FileKind, MetaEntry, MetaGroup, TypeCount, PreviewState }
 export { Activity, ActivityRow, ActivityField, ActivityKind, ActivityTone }
 export { SettingsForm, SettingsValues, SettingsBucket, SettingsSection, ConnectionTest }
@@ -298,6 +300,11 @@ export component MainWindow inherits Window {
                 height: 100%;
             }
         }
+    }
+
+    if Layers.folders: FolderPicker {
+        width: 100%;
+        height: 100%;
     }
 
     if Layers.settings: SettingsPage {

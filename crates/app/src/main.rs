@@ -7,6 +7,7 @@ mod app;
 mod dialogs;
 mod files;
 mod files_in;
+mod folders;
 mod fonts;
 mod inspector;
 mod notifications;
