@@ -149,6 +149,8 @@ foreach ($bucket in $settings.BucketProfiles) { $bucket.CustomEndpoint = 'https:
 $settings.CustomEndpoint = 'https://127.0.0.1:9'
 $settings.CheckForUpdatesAutomatically = $false
 $settings.CloseToTray = $true
+# The test data has it on, and then neither version opens a window, not even with --show.
+$settings.StartMinimized = $false
 $settings.ForgetCredentialsOnExit = $false
 $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $dataFolder 'settings.json')
 Copy-Item (Join-Path $work 'data\activity.jsonl') $dataFolder
