@@ -1,6 +1,13 @@
 # Milestone 7: Removal of the .NET code
 
-One commit, after a person has confirmed parity on Windows. Until then the .NET code is the reference. This list was tried in a separate copy, except for `rust.yml` and the two Rust test files: the tests of the release rules pass afterwards. The Rust program was not built in that copy.
+**Done on 2026-12-29**, at the owner's request, in one commit. Version 1 stays available in the tag `v1.1.0`. What differs from the list below:
+
+- The upgrade test in `ci.yml` used `crates/core/tests/dotnet` too. It now takes the data of version 1 from `crates/core/tests/fixtures` and encrypts the credentials itself.
+- The test that signs with real certificate files stays. `tests/PowerShell/New-SignerTestKeys.ps1` makes its keys, and `ci.yml` runs it.
+- `rust.yml` keeps only the job that uses the real program. Its other job repeated `ci.yml`. Both workflows run for pull requests and `main`, no longer for the branch.
+- Dependabot looks for NuGet packages in the folder of the remaining test project, because there is no solution any more.
+
+The plan as it was: one commit, after a person has confirmed parity on Windows. Until then the .NET code is the reference. This list was tried in a separate copy, except for `rust.yml` and the two Rust test files: the tests of the release rules pass afterwards. The Rust program was not built in that copy.
 
 ## Move first
 

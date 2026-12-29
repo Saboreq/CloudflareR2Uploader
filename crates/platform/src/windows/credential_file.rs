@@ -198,17 +198,4 @@ mod tests {
         fs::create_dir(&file.path).unwrap();
         assert_eq!(load(), Err(LoadError::Unreadable));
     }
-
-    /// CI lets the .NET app write one file and read the other.
-    #[test]
-    fn files_are_exchanged_with_dotnet() {
-        let Some(folder) = std::env::var_os("DOTNET_CHECK_DIR").map(PathBuf::from) else {
-            return;
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let from_dotnet = CredentialFile::new(folder.join("from-dotnet/credentials.bin"));
-        assert_eq!(from_dotnet.load("", &log(&directory)), Ok(sample()));
-        let to_dotnet = CredentialFile::new(folder.join("from-rust/credentials.bin"));
-        to_dotnet.save(&sample()).unwrap();
-    }
 }

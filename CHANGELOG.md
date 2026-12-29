@@ -19,6 +19,7 @@ The app is rewritten in Rust with Slint. It upgrades version 1 in place and keep
 - Deleting counts the objects inside folders first, and then asks with the real number and size.
 - "Continue the queue while minimised" now does what it says.
 - The installed folder no longer contains the README.
+- The .NET source code of version 1 is removed. It stays available in the tag `v1.1.0`.
 - The version in `Cargo.toml` is the only one. A release tag has to match it.
 
 ### Security

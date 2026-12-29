@@ -1,6 +1,6 @@
 # Milestone 7: Release
 
-**Goal:** version 2.0.0 can be built, checked, signed and published, and upgrades version 1 in place. The .NET code is removed later, in a commit of its own: see `2026-12-26-rust-m7-removal.md`.
+**Goal:** version 2.0.0 can be built, checked, signed and published, and upgrades version 1 in place. The .NET code was removed in a commit of its own: see `2026-12-26-rust-m7-removal.md`.
 
 ## Steps
 
@@ -95,8 +95,8 @@ Steps 2 to 4 of the owner's list are done. Still open:
 
 - By hand: the look of the tray menu, Narrator, a real sign-out of Windows, a PC without .NET, and moving the window between screens with different scaling.
 - Steps 5 to 12 of the owner's list. The real update address was not tested.
-- Removal of the .NET code, after parity is confirmed (step 10).
-- `ci.yml` also runs for this branch. Remove that when it is merged.
+
+The .NET code is removed (step 10), before the release candidate instead of after it, as the owner decided.
 
 ### Tested on the owner's PC with 473c8a5
 

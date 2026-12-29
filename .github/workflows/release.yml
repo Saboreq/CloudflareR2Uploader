@@ -83,9 +83,9 @@ jobs:
           if ($env:UPDATE_PREFIX) { $parameters.UpdatePrefix = $env:UPDATE_PREFIX.Trim() }
           & .\build\Build-Release.ps1 @parameters
       # Also builds the setup fixture that the release-script tests below need.
-      - name: Test the release rules and the .NET code
+      - name: Test the release rules
         shell: pwsh
-        run: dotnet test .\CloudflareR2Uploader.sln -c Release --nologo -v:minimal
+        run: dotnet test .\tests\CloudflareR2Uploader.UpdateSigner.Tests -c Release --nologo -v:minimal
       - name: Test release-script security contracts
         shell: pwsh
         run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1

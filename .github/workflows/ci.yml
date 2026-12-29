@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-      # Until the rewrite is merged.
-      - claude/gracious-fermat-fg7uy6
   pull_request:
   workflow_dispatch:
 
@@ -67,13 +65,18 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --version=6.7.1 --no-progress -y
+      - name: Make throwaway keys for the test of the signing tool
+        shell: pwsh
+        run: .\tests\PowerShell\New-SignerTestKeys.ps1 -Folder target/signer-keys
       - name: Test, build, and package
         shell: pwsh
+        env:
+          SIGNER_TEST_KEYS: ${{ github.workspace }}/target/signer-keys
         run: .\build\Build-Release.ps1
       # Also builds the setup fixture that the release-script tests below need.
-      - name: Test the release rules and the .NET code
+      - name: Test the release rules
         shell: pwsh
-        run: dotnet test .\CloudflareR2Uploader.sln -c Release --nologo -v:minimal --logger trx --results-directory TestResults
+        run: dotnet test .\tests\CloudflareR2Uploader.UpdateSigner.Tests -c Release --nologo -v:minimal --logger trx --results-directory TestResults
       - name: Test release-script security contracts
         shell: pwsh
         run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1
@@ -87,11 +90,9 @@ jobs:
       - name: Upgrade, go back, update, and uninstall
         shell: pwsh
         run: |
-          dotnet build crates/core/tests/dotnet -c Release -o target/dotnet
-          if ($LASTEXITCODE) { throw 'The .NET build failed.' }
           $setup = (Get-Item dist/CloudflareR2Uploader-v*-Setup.exe).FullName
           $version = [regex]::Match((Split-Path $setup -Leaf), '-v(.+)-Setup\.exe$').Groups[1].Value
-          .\tests\PowerShell\Test-InstallerUpgrade.ps1 -Setup $setup -Fixtures "$PWD/target/dotnet/Fixtures.exe" -ExpectedVersion $version
+          .\tests\PowerShell\Test-InstallerUpgrade.ps1 -Setup $setup -ExpectedVersion $version
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

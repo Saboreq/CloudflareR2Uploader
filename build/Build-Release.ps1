@@ -85,7 +85,7 @@ if ($hasUpdateUrl) {
 # Every repository file the package needs is checked before anything is built, so a missing
 # input fails in a second with an actionable message instead of surfacing as a raw
 # Copy-Item error several minutes into the run.
-$interLicense = 'src\CloudflareR2Uploader.Wpf\Resources\Fonts\Inter-LICENSE.txt'
+$interLicense = 'crates\app\ui\fonts\Inter-LICENSE.txt'
 $requiredInputs = @(
     'Cargo.lock',
     'LICENSE',

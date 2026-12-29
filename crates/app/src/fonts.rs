@@ -68,18 +68,8 @@ mod tests {
             };
             collection.register_fonts(Blob::new(Arc::new(bytes)), Some(info))[0].0
         };
-        let first = add(
-            include_bytes!(
-                "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Regular.ttf"
-            ),
-            "First",
-        );
-        let second = add(
-            include_bytes!(
-                "../../../src/CloudflareR2Uploader.Wpf/Resources/Fonts/Inter-Medium.ttf"
-            ),
-            "Second",
-        );
+        let first = add(include_bytes!("../ui/fonts/Inter-Regular.ttf"), "First");
+        let second = add(include_bytes!("../ui/fonts/Inter-Medium.ttf"), "Second");
         (collection, first, second)
     }
 

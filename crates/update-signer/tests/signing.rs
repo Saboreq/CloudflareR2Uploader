@@ -1,5 +1,5 @@
-//! Signs with keys that .NET made: `Fixtures signing-keys` creates them in `DOTNET_CHECK_DIR/signer`, and
-//! `Fixtures verify-signed` checks the manifest this test writes there. CI runs all three on Windows.
+//! Signs with real certificate files. `tests/PowerShell/New-SignerTestKeys.ps1` creates them in the folder
+//! that `SIGNER_TEST_KEYS` names. CI does that.
 #![cfg(windows)]
 
 use std::{
@@ -11,8 +11,7 @@ use std::{
 const NOTES: &str = "Zażółć — 安全 ✅ \"<&>\"";
 
 fn folder() -> Option<PathBuf> {
-    let folder = PathBuf::from(std::env::var_os("DOTNET_CHECK_DIR")?).join("signer");
-    folder.join("good.pfx").is_file().then_some(folder)
+    std::env::var_os("SIGNER_TEST_KEYS").map(PathBuf::from)
 }
 
 fn signer(arguments: &[&str], password: &str) -> Output {
@@ -45,9 +44,9 @@ fn export(folder: &Path, pfx: &str, password: &str) -> Output {
 }
 
 #[test]
-fn keys_and_signatures_are_those_of_dotnet() {
+fn certificate_files_are_used_and_refused_as_they_should() {
     let Some(folder) = folder() else {
-        eprintln!("Skipped: DOTNET_CHECK_DIR has no keys.");
+        eprintln!("Skipped: SIGNER_TEST_KEYS is not set.");
         return;
     };
     let output = export(&folder, "good.pfx", "throwaway");

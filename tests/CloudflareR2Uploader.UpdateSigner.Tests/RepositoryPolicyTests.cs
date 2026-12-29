@@ -298,7 +298,7 @@ updates:
       cargo-minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: nuget
-    directory: /
+    directory: /tests/CloudflareR2Uploader.UpdateSigner.Tests
     schedule:
       interval: weekly
       day: monday
@@ -369,15 +369,6 @@ updates:
                 "Version 2 needs neither .NET nor WebView2"
             })
                 StringAssert.Contains(readme, required);
-
-            string sourceComments = string.Join(
-                "\n",
-                EnumerateRepositoryFiles("src")
-                    .Where(IsLiveSourceFile)
-                    .Select(File.ReadAllText));
-            Assert.IsFalse(
-                Regex.IsMatch(sourceComments, @"\bWinForms\b|\.NET Framework 4\.8|\bboth front ends\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
-                "Live source comments must describe the supported WPF architecture; migration history should use release-era terms.");
         }
 
         [TestMethod]
@@ -670,29 +661,6 @@ updates:
                 "local DOS drive InstallLocation"
             })
                 StringAssert.Contains(harness, fixture);
-        }
-
-        [TestMethod]
-        public void LiveSourceScan_ExcludesOnlyExactWpfTemporaryProjectArtifacts()
-        {
-            string wpfDirectory = RepositoryPath("src", "CloudflareR2Uploader.Wpf");
-            string transientPath = Path.Combine(
-                wpfDirectory,
-                "CloudflareR2Uploader.Wpf_policytest_wpftmp.csproj");
-            string ordinaryPath = Path.Combine(wpfDirectory, "OtherProject_policytest_wpftmp.csproj");
-            try
-            {
-                File.WriteAllText(transientPath, "WinForms transient compiler input", Encoding.UTF8);
-                File.WriteAllText(ordinaryPath, "ordinary repository file", Encoding.UTF8);
-                string[] enumerated = EnumerateRepositoryFiles("src").ToArray();
-                CollectionAssert.DoesNotContain(enumerated, transientPath);
-                CollectionAssert.Contains(enumerated, ordinaryPath);
-            }
-            finally
-            {
-                if (File.Exists(transientPath)) File.Delete(transientPath);
-                if (File.Exists(ordinaryPath)) File.Delete(ordinaryPath);
-            }
         }
 
         [TestMethod]
@@ -1515,29 +1483,9 @@ updates:
                     if (path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
                         path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                         continue;
-                    if (IsExactWpfTemporaryProjectArtifact(path)) continue;
                     yield return path;
                 }
             }
-        }
-
-        private static bool IsExactWpfTemporaryProjectArtifact(string path)
-        {
-            string relativePath = Path.GetRelativePath(RepositoryRoot(), path)
-                .Replace(Path.DirectorySeparatorChar, '/');
-            return Regex.IsMatch(
-                relativePath,
-                @"\Asrc/CloudflareR2Uploader\.Wpf/CloudflareR2Uploader\.Wpf_[A-Za-z0-9]+_wpftmp\.csproj\z",
-                RegexOptions.CultureInvariant);
-        }
-
-        private static bool IsLiveSourceFile(string path)
-        {
-            string extension = Path.GetExtension(path);
-            return string.Equals(extension, ".cs", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(extension, ".csproj", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(extension, ".props", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(extension, ".manifest", StringComparison.OrdinalIgnoreCase);
         }
 
         private static string RelativePath(string path)

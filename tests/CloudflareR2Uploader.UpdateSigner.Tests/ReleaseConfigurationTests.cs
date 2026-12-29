@@ -216,15 +216,12 @@ namespace CloudflareR2Uploader.Tests
             string ci = ReadRepositoryFile(".github", "workflows", "ci.yml");
             string release = ReadRepositoryFile(".github", "workflows", "release.yml");
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
-            string signerTests = ReadRepositoryFile(
-                "tests", "CloudflareR2Uploader.UpdateSigner.Tests", "SignerCommandTests.cs");
 
             StringAssert.Contains(harness, "$genuineInstallerVersion");
             StringAssert.Contains(harness, "FileMajorPart");
             StringAssert.Contains(harness, "FileMinorPart");
             StringAssert.Contains(harness, "FileBuildPart");
             Assert.IsFalse(harness.Contains("-Version '2.0.0'", StringComparison.Ordinal));
-            StringAssert.Contains(signerTests, "FixtureSemanticVersion()");
             StringAssert.Contains(build, "if ($Version -cne $cargoVersion) { throw");
             StringAssert.Contains(release, "Version = $env:RELEASE_VERSION");
             foreach (string workflow in new[] { ci, release })
@@ -312,11 +309,9 @@ namespace CloudflareR2Uploader.Tests
         }
 
         [TestMethod]
-        public void Publisher_OmitsEmptyNativeNotesAndSignerDefaultsMissingNotes()
+        public void Publisher_OmitsEmptyNativeNotes()
         {
             string publisher = ReadRepositoryFile("deploy", "Publish-CloudflareUpdate.ps1");
-            string signer = ReadRepositoryFile(
-                "tools", "CloudflareR2Uploader.UpdateSigner", "Program.cs");
 
             StringAssert.Contains(publisher, "$signArguments = @(");
             StringAssert.Contains(publisher, "if (-not [string]::IsNullOrEmpty($ReleaseNotes))");
@@ -325,10 +320,6 @@ namespace CloudflareR2Uploader.Tests
             Assert.IsFalse(
                 publisher.Contains("'--notes', $ReleaseNotes,", StringComparison.Ordinal),
                 "Empty notes must not depend on native empty-argument preservation.");
-            StringAssert.Contains(signer, "SignOptionalValueOptions = [\"--notes\"];");
-            StringAssert.Contains(signer, "SignOptionalValueOptions,");
-            StringAssert.Contains(signer, "options.TryGetValue(\"--notes\"");
-            StringAssert.Contains(signer, "[--notes TEXT]");
         }
 
         [TestMethod]

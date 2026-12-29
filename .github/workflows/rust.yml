@@ -1,9 +1,11 @@
 name: Rust
 
+# Uses the real program. Format, Clippy and the tests run in ci.yml.
 on:
   push:
     branches:
-      - claude/gracious-fermat-fg7uy6
+      - main
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -19,44 +21,6 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  tests:
-    runs-on: windows-latest
-    timeout-minutes: 75
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: 10.0.x
-      - name: Install the Rust version from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Let the .NET app write files
-        run: |
-          dotnet build crates/core/tests/dotnet -c Release -o target/dotnet
-          if ($LASTEXITCODE) { throw 'The .NET build failed.' }
-          & target/dotnet/Fixtures.exe protect target/exchange/from-dotnet
-          if ($LASTEXITCODE) { throw 'The .NET app could not write its files.' }
-          & target/dotnet/Fixtures.exe signing-keys target/exchange/signer
-          if ($LASTEXITCODE) { throw 'The .NET app could not make test keys.' }
-      - name: Test
-        env:
-          DOTNET_CHECK_DIR: ${{ github.workspace }}/target/exchange
-        run: cargo test --workspace --locked
-      - name: Let the .NET app read the files Rust wrote
-        run: |
-          & target/dotnet/Fixtures.exe verify target/exchange
-          if ($LASTEXITCODE) { throw 'The .NET app rejects a file written by Rust.' }
-          & target/dotnet/Fixtures.exe verify-protected target/exchange/from-rust
-          if ($LASTEXITCODE) { throw 'The .NET app rejects credentials written by Rust.' }
-          & target/dotnet/Fixtures.exe verify-signed target/exchange/signer
-          if ($LASTEXITCODE) { throw 'The .NET app rejects a manifest signed by Rust.' }
-
   programs:
     runs-on: windows-latest
     timeout-minutes: 75

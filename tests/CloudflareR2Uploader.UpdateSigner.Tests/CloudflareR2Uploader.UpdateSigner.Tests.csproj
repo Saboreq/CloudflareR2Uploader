@@ -14,12 +14,4 @@
     <Description>Cloudflare R2 Uploader Setup</Description>
   </PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\..\tools\CloudflareR2Uploader.UpdateSigner\CloudflareR2Uploader.UpdateSigner.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Include="..\Shared\TestSupport.cs" Link="Shared\TestSupport.cs" />
-  </ItemGroup>
-
 </Project>

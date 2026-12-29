@@ -6,9 +6,6 @@
 param(
     [Parameter(Mandatory)]
     [string]$Setup,
-    # Fixtures.exe from crates/core/tests/dotnet, which writes data with the code of version 1.
-    [Parameter(Mandatory)]
-    [string]$Fixtures,
     [Parameter(Mandatory)]
     [string]$ExpectedVersion
 )
@@ -138,13 +135,10 @@ if (-not ((Get-Item $runtimeKey).Property -match '^10\.')) {
     New-ItemProperty $runtimeKey -Name '10.0.0' -Value 1 -PropertyType DWord | Out-Null
 }
 
-# Data of version 1, written by its own code.
-& $Fixtures write (Join-Path $work 'data')
-if ($LASTEXITCODE) { throw 'The data of version 1 could not be written.' }
-& $Fixtures protect (Join-Path $work 'protected')
-if ($LASTEXITCODE) { throw 'The credentials of version 1 could not be written.' }
+# Data of version 1, written by its own code. Only the encryption belongs to the user of this machine.
+$fixtures = Join-Path $repositoryRoot 'crates\core\tests\fixtures'
 New-Item -ItemType Directory (Join-Path $dataFolder 'UploadState') -Force | Out-Null
-$settings = Get-Content (Join-Path $work 'data\settings-v2.json') -Raw | ConvertFrom-Json
+$settings = Get-Content (Join-Path $fixtures 'settings-v2.json') -Raw | ConvertFrom-Json
 foreach ($bucket in $settings.BucketProfiles) { $bucket.CustomEndpoint = 'https://127.0.0.1:9' }
 $settings.CustomEndpoint = 'https://127.0.0.1:9'
 $settings.CheckForUpdatesAutomatically = $false
@@ -153,10 +147,13 @@ $settings.CloseToTray = $true
 $settings.StartMinimized = $false
 $settings.ForgetCredentialsOnExit = $false
 $settings | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $dataFolder 'settings.json')
-Copy-Item (Join-Path $work 'data\activity.jsonl') $dataFolder
-Copy-Item (Join-Path $work 'data\state\*.json') (Join-Path $dataFolder 'UploadState')
-$protected = Get-ChildItem (Join-Path $work 'protected') -Recurse -File -Filter 'credentials*.bin' | Select-Object -First 1
-Copy-Item $protected.FullName (Join-Path $dataFolder 'credentials.bin')
+Copy-Item (Join-Path $fixtures 'activity.jsonl') $dataFolder
+Copy-Item (Join-Path $fixtures 'state\*.json') (Join-Path $dataFolder 'UploadState')
+$credentials = [Security.Cryptography.ProtectedData]::Protect(
+    [IO.File]::ReadAllBytes((Join-Path $fixtures 'credentials-profiles.plain')),
+    [Text.Encoding]::UTF8.GetBytes('CloudflareR2Uploader.credentials.v1'),
+    [Security.Cryptography.DataProtectionScope]::CurrentUser)
+[IO.File]::WriteAllBytes((Join-Path $dataFolder 'credentials.bin'), $credentials)
 $before = Get-DataHash
 Assert (($before -split "`n").Count -eq 4) 'the data folder holds settings, credentials, history and an unfinished upload'
 

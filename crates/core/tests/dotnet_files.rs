@@ -1,7 +1,4 @@
-//! Reads files the released .NET app wrote, and writes files for it to read.
-//!
-//! `tests/dotnet` creates the fixtures (`write`) and checks the files written here (`verify`). CI runs
-//! that check; it needs `DOTNET_CHECK_DIR`.
+//! Reads files that version 1, the .NET app, wrote. Its own code made the fixtures.
 
 use std::{
     fs,
@@ -163,32 +160,4 @@ fn the_signed_manifest_bytes_are_the_same() {
     let expected = fs::read(fixture("manifest.payload")).unwrap();
     assert_eq!(manifest.payload().unwrap(), expected);
     assert_eq!(manifest.signature_bytes().unwrap().len(), 384);
-}
-
-/// Loads each fixture and writes it back with this code, for the .NET app to check.
-#[test]
-fn files_for_dotnet_are_written() {
-    let Some(folder) = std::env::var_os("DOTNET_CHECK_DIR").map(PathBuf::from) else {
-        return;
-    };
-    let (_directory, log) = log();
-    let (mut settings, _) = SettingsStore::new(fixture("settings-v2.json")).load(&log);
-    let store = SettingsStore::new(folder.join("settings.json"));
-    store.save(&mut settings).unwrap();
-
-    let state = UploadStateStore::new(fixture("state"))
-        .load(STATE_ID, &log)
-        .unwrap();
-    UploadStateStore::new(folder.join("state"))
-        .save(&state)
-        .unwrap();
-
-    let _ = fs::remove_file(folder.join("activity.jsonl"));
-    let history = History::new(folder.join("activity.jsonl"));
-    for record in History::new(fixture("activity.jsonl"))
-        .query(&Query::default())
-        .unwrap()
-    {
-        history.record(record, &log);
-    }
 }

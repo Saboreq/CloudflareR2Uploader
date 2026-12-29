@@ -155,7 +155,7 @@ For a build that looks for updates, give the address and the public key together
 
 ## GitHub automation and publishing
 
-`.github/workflows/ci.yml` runs for `main`, pull requests, and by hand. It checks licences and known flaws of the dependencies, runs all tests, and builds the setup program, without R2 credentials. `.github/workflows/release.yml` runs for a version tag, requires the repository variables `UPDATE_BASE_URL` and `UPDATE_MANIFEST_PUBLIC_KEY`, and creates a GitHub Release with the token GitHub provides. A version with a hyphen, such as `2.0.0-rc.1`, becomes a prerelease.
+`.github/workflows/ci.yml` runs for `main`, pull requests, and by hand. It checks licences and known flaws of the dependencies, runs all tests, and builds the setup program, without R2 credentials. `.github/workflows/rust.yml` starts the finished program and uses it against the small test server. `.github/workflows/release.yml` runs for a version tag, requires the repository variables `UPDATE_BASE_URL` and `UPDATE_MANIFEST_PUBLIC_KEY`, and creates a GitHub Release with the token GitHub provides. A version with a hyphen, such as `2.0.0-rc.1`, becomes a prerelease.
 
 Publish a reviewed release with:
 
