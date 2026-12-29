@@ -65,6 +65,7 @@
 
 ## Not finished
 
+- The test in CI that drags files with a simulated mouse does not get through on the build machine. It does not hold up the build. Dragging from Explorer has to be tried by hand.
 - If a setup script or the settings name several proxies, only the first one is used. There is no switch to the next one when it does not answer.
 - SOCKS proxies are not supported. A SOCKS entry in the settings of Windows or in a variable is ignored.
 - The app cannot sign in to a proxy with the Windows account.
@@ -74,3 +75,7 @@
 - Installing an update asks about unsaved settings, a job on the Files page and uploads, like an exit does.
 - A failed check keeps an update that is known or downloaded.
 - Known limit: if the settings cannot be read, "Forget credentials on exit" is not known either and does not happen.
+
+## State
+
+Ready for testing. The code was tested on Windows in CI with ed879bc (run 52549038508): unit tests and the whole self test.
