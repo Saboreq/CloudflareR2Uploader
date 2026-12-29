@@ -24,7 +24,7 @@ tempfile = "3"
 tokio = "1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-windows = "0.62"
+windows = "0.101"
 zeroize = { version = "1", features = ["derive"] }
 
 # Smaller and faster to build. Panics still show file and line.
