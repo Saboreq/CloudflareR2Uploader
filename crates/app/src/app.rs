@@ -181,6 +181,7 @@ impl App {
             shell: Default::default(),
             upload,
             files: Default::default(),
+            folders: Default::default(),
             inspector: Default::default(),
             activity: Default::default(),
             settings_page: Default::default(),
