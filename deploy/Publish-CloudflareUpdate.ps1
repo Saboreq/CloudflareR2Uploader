@@ -278,7 +278,8 @@ try {
             $wranglerMissingKeyDiagnostic = 'The specified key does not exist.'
             $missingKey = @($diagnostic -split "\r?\n" | Where-Object {
                 $line = $_.Trim()
-                $line = $line -replace '^✘\s*', ''
+                # Wrangler starts the line with a cross, and on Windows with the letter X.
+                $line = $line -creplace '^[\u2718X]\s+(?=\[ERROR\])', ''
                 $line = $line -replace '^\[ERROR\]\s*', ''
                 $line -ceq $wranglerMissingKeyDiagnostic
             })

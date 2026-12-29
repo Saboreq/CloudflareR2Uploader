@@ -630,7 +630,9 @@ if ($verb -eq 'get') {
         exit 1
     }
     if (-not (Test-Path -LiteralPath $remotePath -PathType Leaf)) {
-        [Console]::Error.WriteLine('The specified key does not exist.')
+        # Exactly what Wrangler 4.120.0 writes on Windows, with its colours.
+        $e = [char]27
+        [Console]::Error.WriteLine("$e[31mX $e[41;31m[$e[41;97mERROR$e[41;31m]$e[0m $e[1mThe specified key does not exist.$e[0m")
         exit 1
     }
 
