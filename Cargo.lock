@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "fake-r2"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "chrono",
@@ -5643,7 +5643,7 @@ checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
 
 [[package]]
 name = "update-signer"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "serde_json",
  "sha2",
@@ -5657,7 +5657,7 @@ dependencies = [
 
 [[package]]
 name = "uploader-app"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "fake-r2",
@@ -5679,7 +5679,7 @@ dependencies = [
 
 [[package]]
 name = "uploader-core"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5695,7 +5695,7 @@ dependencies = [
 
 [[package]]
 name = "uploader-platform"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "aws-lc-rs",
  "aws-smithy-http-client",
@@ -5715,7 +5715,7 @@ dependencies = [
 
 [[package]]
 name = "uploader-r2"
-version = "2.0.0-rc.1"
+version = "2.0.0"
 dependencies = [
  "aws-sdk-s3",
  "aws-smithy-http-client",

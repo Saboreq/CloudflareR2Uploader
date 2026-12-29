@@ -96,7 +96,7 @@ Steps 2 to 4 of the owner's list are done. Still open:
 - By hand: the look of the tray menu, Narrator, a real sign-out of Windows, a PC without .NET, and moving the window between screens with different scaling.
 - Steps 5 to 12 of the owner's list. The real update address was not tested.
 
-The .NET code is removed (step 10), before the release candidate instead of after it, as the owner decided.
+The .NET code is removed (step 10), before the release candidate instead of after it, as the owner decided. The owner also decided to release 2.0.0 on GitHub at once, without the release candidate of steps 7 to 9. The update channel still offers 1.1.0 until step 12.
 
 ### Tested on the owner's PC with 473c8a5
 

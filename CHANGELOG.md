@@ -2,7 +2,7 @@
 
 This project follows the structure of Keep a Changelog and uses Semantic Versioning for release tags.
 
-## 2.0.0-rc.1
+## 2.0.0
 
 The app is rewritten in Rust with Slint. It upgrades version 1 in place and keeps all data.
 
