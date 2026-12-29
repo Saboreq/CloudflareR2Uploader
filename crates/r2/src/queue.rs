@@ -355,7 +355,23 @@ impl Queue {
             // While uploads are running, another bucket must not take over files that were queued for the
             // first one.
             let is_elsewhere = run.is_some() && item.profile != profile.id;
-            if item.status != Status::Queued || item.is_retry || is_elsewhere {
+            if item.status != Status::Queued {
+                continue;
+            }
+            if item.is_retry {
+                // Its profile stays, but the name of the bucket may have been corrected. A run that is
+                // going on keeps the bucket it was started with.
+                let is_running = run.as_ref().is_some_and(|run| run.profile == item.profile);
+                if !is_running
+                    && let Some(own) = settings.profile(&item.profile)
+                    && own.bucket_name != item.bucket
+                {
+                    item.bucket = own.bucket_name.clone();
+                    changed.insert(item.id);
+                }
+                continue;
+            }
+            if is_elsewhere {
                 continue;
             }
             item.key = match &name {

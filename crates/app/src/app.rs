@@ -386,6 +386,8 @@ impl App {
             self.generation.set(self.generation.get() + 1);
             self.log
                 .info("Session.Profile", "Another bucket was chosen.");
+            // Files that were not started go to the new bucket, so the page has to say so.
+            self.apply_destination();
             self.connection_changed();
         }
     }

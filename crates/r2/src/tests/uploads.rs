@@ -965,8 +965,17 @@ async fn a_retry_never_goes_to_another_bucket() {
     assert_eq!(item.profile, first.active_profile().id);
     assert_eq!(item.bucket, bucket);
     // The run has to be for the first bucket, unless something waits for the other one.
-    assert_eq!(u.queue.next_profile("another"), Some(item.profile));
+    let item_profile = item.profile;
+    assert_eq!(u.queue.next_profile("another").unwrap(), item_profile);
     assert!(u.queue.has_waiting_retries());
+    // The name of its own bucket was corrected in the settings.
+    let mut corrected = other.clone();
+    let own = &mut corrected.bucket_profiles[0];
+    assert_eq!(own.id, item_profile);
+    own.bucket_name = "corrected".to_owned();
+    u.queue.set_destination(&corrected, None);
+    assert_eq!(u.item(id).bucket, "corrected");
+    assert_eq!(u.item(id).key, "one.txt");
     u.fixture.settings = other;
     u.add("two.txt", b"2");
     assert_eq!(u.queue.next_profile("another").unwrap(), "another");

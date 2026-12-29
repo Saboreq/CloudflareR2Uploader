@@ -323,13 +323,17 @@ fn summary(totals: &Totals, is_running: bool, is_paused: bool) -> String {
     }
 }
 
-/// The text next to "To:".
-fn destination_text(bucket: &str, destination: &Destination, only_key: Option<&str>) -> String {
-    let prefix = object_key::normalize_prefix(&destination.prefix);
-    match only_key {
-        _ if bucket.is_empty() => "no bucket yet".to_owned(),
-        Some(key) => format!("{bucket}/{key}"),
-        None => format!("{bucket}/{prefix}"),
+/// The text next to "To:". A file that is alone in the list is named with its own bucket, because it may
+/// have gone to another one than `bucket`, the active one.
+fn destination_text(bucket: &str, destination: &Destination, only: Option<&Item>) -> String {
+    let (bucket, key) = match only {
+        Some(item) => (item.bucket.as_str(), item.key.clone()),
+        None => (bucket, object_key::normalize_prefix(&destination.prefix)),
+    };
+    if bucket.is_empty() {
+        "no bucket yet".to_owned()
+    } else {
+        format!("{bucket}/{key}")
     }
 }
 
@@ -443,9 +447,8 @@ impl App {
         let rows = &self.upload.rows;
         let only = rows.row_data(0).filter(|_| rows.row_count() == 1);
         let only = only.and_then(|row| self.upload.queue.item(row.id as ItemId));
-        let key = only.as_ref().map(|item| item.key.as_str());
         let bucket = &settings.active_profile().bucket_name;
-        page.set_destination(destination_text(bucket, &destination, key).into());
+        page.set_destination(destination_text(bucket, &destination, only.as_ref()).into());
         page.set_prefix(destination.prefix.as_str().into());
         page.set_object_name(destination.name.as_str().into());
         page.set_single_file(
@@ -938,6 +941,11 @@ mod tests {
         assert_eq!(destination_text("b", &to, None), "b/");
         to.prefix = "/x/y".to_owned();
         assert_eq!(destination_text("b", &to, None), "b/x/y/");
-        assert_eq!(destination_text("b", &to, Some("x/y/a")), "b/x/y/a");
+        // The key and the bucket of the file belong together.
+        let only = item(Status::Completed);
+        assert_eq!(
+            destination_text("b", &to, Some(&only)),
+            "bucket/builds/app-1.7.5-win-x64.zip"
+        );
     }
 }

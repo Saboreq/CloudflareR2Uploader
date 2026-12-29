@@ -85,6 +85,12 @@ impl SelfTest {
         // Another bucket does not take over what is queued for this one.
         let shell = window.global::<Shell>();
         shell.invoke_select_bucket(1);
+        assert_eq!(page.get_destination(), "missing-bucket/assets/builds/");
+        let is_kept = self.rows().iter().all(|row| {
+            let item = self.app.upload.queue.item(row.id as u64);
+            item.is_some_and(|item| item.bucket == "test-bucket")
+        });
+        assert!(is_kept, "the files of this run stay with their bucket");
         self.app
             .add_paths(vec![self.file("for-another-bucket.txt", 10)]);
         let waits = |name| {
@@ -184,8 +190,68 @@ impl SelfTest {
         page.invoke_clear_completed();
         self.until("the list is empty again", || page.get_count() == 0)
             .await;
+        self.destination_of_a_retry().await;
         self.keyboard_and_sizes().await;
         self.stopping_for_an_exit().await;
+    }
+
+    /// "To:" names the bucket and the key a file really has.
+    async fn destination_of_a_retry(&self) {
+        let window = self.window();
+        let page = window.global::<Upload>();
+        let shell = window.global::<Shell>();
+        let denied = Fault::Error {
+            status: 403,
+            code: "AccessDenied".to_owned(),
+        };
+        self.server
+            .set_rules([Rule::new("PutObject", denied).times(1)]);
+        page.invoke_set_prefix("first".into());
+        // Everything that was never started follows the active bucket at once.
+        shell.invoke_select_bucket(1);
+        assert_eq!(page.get_destination(), "missing-bucket/first/");
+        shell.invoke_select_bucket(0);
+        assert_eq!(page.get_destination(), "test-bucket/first/");
+        let paths = ["retry.txt", "other.txt"].map(|name| self.file(name, 10));
+        self.app.add_paths(paths.to_vec());
+        self.until("two new files are in the queue", || self.rows().len() == 2)
+            .await;
+        shell.invoke_select_bucket(1);
+        assert_eq!(page.get_destination(), "missing-bucket/first/");
+        for name in ["retry.txt", "other.txt"] {
+            let item = self.app.upload.queue.item(self.row(name).id as u64);
+            assert_eq!(item.unwrap().bucket, "missing-bucket");
+        }
+        page.invoke_remove(self.row("other.txt").id);
+        self.until("\"To:\" names the only file", || {
+            page.get_destination() == "missing-bucket/first/retry.txt"
+        })
+        .await;
+        shell.invoke_select_bucket(0);
+        assert_eq!(page.get_destination(), "test-bucket/first/retry.txt");
+        page.invoke_upload_all();
+        self.until("the only file failed", || {
+            !page.get_running() && self.row("retry.txt").state == RowState::Failed
+        })
+        .await;
+        page.invoke_set_prefix("second".into());
+        shell.invoke_select_bucket(1);
+        assert_eq!(page.get_destination(), "test-bucket/first/retry.txt");
+        pause(300).await;
+        assert_eq!(page.get_destination(), "test-bucket/first/retry.txt");
+        page.invoke_retry(self.row("retry.txt").id);
+        self.until("it was uploaded to its first place", || {
+            self.row("retry.txt").state == RowState::Done && !page.get_running()
+        })
+        .await;
+        assert_eq!(page.get_destination(), "test-bucket/first/retry.txt");
+        assert!(self.server.object("first/retry.txt").is_some());
+        page.invoke_clear_completed();
+        self.until("\"To:\" is about new files again", || {
+            page.get_destination() == "missing-bucket/second/"
+        })
+        .await;
+        shell.invoke_select_bucket(0);
     }
 
     async fn keyboard_and_sizes(&self) {
