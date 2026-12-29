@@ -94,7 +94,7 @@ Ready for testing. With 74ed3a8 all runs on Windows were green: CI 52555095742 a
 Steps 2 to 4 of the owner's list are done. Still open:
 
 - By hand: the look of the tray menu, Narrator, a real sign-out of Windows, a PC without .NET, and moving the window between screens with different scaling.
-- Steps 5 to 12 of the owner's list. Real buckets were only read. Uploading, moving and deleting still need a separate test bucket, and the real update address was not tested.
+- Steps 5 to 12 of the owner's list. The real update address was not tested.
 - Removal of the .NET code, after parity is confirmed (step 10).
 - `ci.yml` also runs for this branch. Remove that when it is merged.
 
@@ -106,3 +106,5 @@ Steps 2 to 4 of the owner's list are done. Still open:
 - Tray icon: left-click, tooltip, "Still running", finished, failed and offline notifications, and a click on them. The taskbar was a stand-in, so the menu itself did not open.
 - The messages of a sign-out during an upload of 60 MB: the app ended at once, and after a restart it went on with part 5 of 12.
 - Shortcuts, AltGr with a Polish keyboard, Retry after a change of the bucket, and the "To:" line.
+- A separate real bucket, `r2-uploader-test`, with a key for that bucket only: uploads in one piece and in parts, a name with Polish letters, "Keep both", the text preview, a download that is the same byte for byte, rename (also to a taken name), a new folder, move, a temporary link, delete with Cancel and with confirmation, and deleting a folder with 7 objects. An upload of 60 MB went on with part 7 of 12 after the messages of a sign-out. The bucket was empty at the end.
+- Not a fault of the app: "Progress was not saved" (os error 32) appeared while the test script itself had the progress files open. It did not appear in the run that left them alone. Another program that holds these files could cause the same; the upload still finishes, but temporary files stay behind.
