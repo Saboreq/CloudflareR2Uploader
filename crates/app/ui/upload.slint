@@ -80,6 +80,7 @@ export global Upload {
     callback copy-link(int);
     callback show-error(int);
     callback set-prefix(string);
+    callback choose-folder();
     callback set-object-name(string);
     callback set-overwrite(int);
     callback set-keep-folders(bool);
@@ -99,6 +100,15 @@ component DestinationLine inherits HorizontalLayout {
         text: Upload.destination;
         font-weight: 500;
         max-width: 420px;
+    }
+
+    Button {
+        text: "Choose folder";
+        icon: Icons.folder;
+        tip: "Look through the folders of the bucket";
+        clicked => {
+            Upload.choose-folder();
+        }
     }
 
     Button {

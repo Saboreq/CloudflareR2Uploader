@@ -1,0 +1,393 @@
+import { Theme, Layers } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, TextField, Label, Clickable, Crumb, Crumbs
+} from "controls.slint";
+import { Notice } from "inspector.slint";
+import { ListView } from "std-widgets.slint";
+
+export struct FolderRow {
+    name: string,
+    prefix: string,
+}
+
+// Where uploads can go: the folders of the bucket, one level at a time.
+export global Folders {
+    in property <[Crumb]> crumbs;
+    in property <[FolderRow]> rows;
+    in property <bool> loading;
+    // Changes whenever another folder is opened.
+    in property <int> listing;
+    in property <string> summary;
+    in property <string> problem;
+    in property <string> problem-text;
+    // The bucket and folder the button would choose.
+    in property <string> target;
+    in-out property <string> new-folder;
+    in property <string> name-error;
+    // The row the keyboard is at.
+    in-out property <int> cursor;
+
+    callback go-to(string);
+    callback up();
+    callback refresh();
+    callback edited(string);
+    callback choose();
+    callback cancel();
+}
+
+component FolderEntry inherits Rectangle {
+    in property <FolderRow> entry;
+    in property <bool> current;
+    height: 34px;
+    background: root.current ? Theme.accent-wash : area.hovered ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: Icons.folder;
+                size: 14px;
+                color: Theme.accent-text;
+            }
+        }
+
+        Label {
+            text: root.entry.name;
+            font-weight: 500;
+            horizontal-stretch: 1;
+            accessible-role: none;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: Icons.chevron-right;
+                size: 12px;
+                color: Theme.text-3;
+            }
+        }
+    }
+
+    if root.current: Rectangle {
+        border-width: 1px;
+        border-color: Theme.accent-text;
+    }
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        label: "Open " + root.entry.name;
+        layer: 1;
+        // The list takes the keyboard for all rows.
+        focusable: false;
+        clicked => {
+            Folders.go-to(root.entry.prefix);
+        }
+    }
+}
+
+export component FolderPicker inherits Rectangle {
+    background: Theme.scrim;
+    property <int> top: Layers.top;
+
+    init => {
+        keys.focus();
+    }
+    // A question was in front of this.
+    changed top => {
+        if root.top == 1 {
+            keys.focus();
+        }
+    }
+
+    // Nothing behind this can be clicked or scrolled.
+    TouchArea {
+        scroll-event => {
+            accept
+        }
+    }
+
+    FocusScope {
+        // It has nothing to show for it.
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if root.top == 1 && event.text == Key.Escape {
+                Folders.cancel();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(620px, root.width - 48px);
+            height: min(580px, root.height - 48px);
+            background: Theme.elevated;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: Theme.shadow;
+            accessible-role: groupbox;
+            accessible-label: "Choose where to upload";
+
+            TouchArea { }
+
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 46px;
+                    padding-left: 18px;
+                    padding-right: 10px;
+                    spacing: 10px;
+
+                    Label {
+                        text: "Choose where to upload";
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        IconButton {
+                            icon: Icons.close;
+                            label: "Close";
+                            framed: false;
+                            layer: 1;
+                            clicked => {
+                                Folders.cancel();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    height: 44px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 8px;
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        IconButton {
+                            icon: Icons.arrow-up;
+                            label: "Up one folder";
+                            enabled: Folders.crumbs.length > 1;
+                            layer: 1;
+                            clicked => {
+                                Folders.up();
+                                keys.focus();
+                            }
+                        }
+                    }
+
+                    Crumbs {
+                        crumbs: Folders.crumbs;
+                        layer: 1;
+                        go-to(prefix) => {
+                            Folders.go-to(prefix);
+                            keys.focus();
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+
+                        IconButton {
+                            icon: Icons.refresh;
+                            label: "Read this folder again";
+                            layer: 1;
+                            clicked => {
+                                Folders.refresh();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.background;
+                    clip: true;
+
+                    keys := FocusScope {
+                        enabled: Layers.top == 1;
+                        focus-on-click: false;
+                        key-pressed(event) => {
+                            if event.text == Key.DownArrow {
+                                if Folders.cursor + 1 < Folders.rows.length {
+                                    Folders.cursor += 1;
+                                }
+                                return accept;
+                            }
+                            if event.text == Key.UpArrow {
+                                if Folders.cursor > 0 {
+                                    Folders.cursor -= 1;
+                                }
+                                return accept;
+                            }
+                            if event.text == "\n" || event.text == Key.RightArrow {
+                                if Folders.cursor >= 0 && Folders.cursor < Folders.rows.length {
+                                    Folders.go-to(Folders.rows[Folders.cursor].prefix);
+                                }
+                                return accept;
+                            }
+                            if event.text == Key.Backspace || event.text == Key.LeftArrow {
+                                Folders.up();
+                                return accept;
+                            }
+                            reject
+                        }
+
+                        ListView {
+                            width: 100%;
+                            height: 100%;
+                            property <int> cursor: Folders.cursor;
+                            property <int> listing: Folders.listing;
+                            changed listing => {
+                                self.content-y = 0;
+                            }
+                            changed cursor => {
+                                self.ensure-row-visible(Folders.cursor, ScrollBehavior.instant);
+                            }
+
+                            for entry[index] in Folders.rows: FolderEntry {
+                                entry: entry;
+                                current: keys.has-focus && index == Folders.cursor;
+                            }
+                        }
+
+                        if Folders.rows.length == 0 && !Folders.loading: Notice {
+                            width: 100%;
+                            height: 100%;
+                            layer: 1;
+                            icon: Folders.problem != "" ? Icons.alert : Icons.folder;
+                            color: Folders.problem != "" ? Theme.danger : Theme.text-3;
+                            title: Folders.problem != "" ? Folders.problem : "No folders in here";
+                            text: Folders.problem != "" ? Folders.problem-text
+                                : "Use this folder, or name a new one below.";
+                            action: Folders.problem != "" ? "Try again" : "";
+                            clicked => {
+                                Folders.refresh();
+                            }
+                        }
+
+                        // Shows where the keyboard is if there is no row to show it.
+                        if keys.has-focus && Folders.rows.length == 0: Rectangle {
+                            border-width: 1px;
+                            border-color: Theme.accent-text;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                VerticalLayout {
+                    padding: 12px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+
+                    Text {
+                        text: Folders.loading ? "Loading…" : Folders.summary;
+                        color: Theme.text-3;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        Text {
+                            text: "New folder";
+                            color: Theme.text-2;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+
+                        TextField {
+                            text <=> Folders.new-folder;
+                            label: "New folder";
+                            placeholder: "Optional: make a new one in here";
+                            has-error: Folders.name-error != "";
+                            mono: true;
+                            layer: 1;
+                            edited(text) => {
+                                Folders.edited(text);
+                            }
+                            accepted => {
+                                Folders.choose();
+                            }
+                        }
+                    }
+
+                    if Folders.name-error != "": Text {
+                        text: Folders.name-error;
+                        color: Theme.danger;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: "To:";
+                            color: Theme.text-3;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+
+                        Label {
+                            text: Folders.target;
+                            font-weight: 500;
+                            horizontal-stretch: 1;
+                            min-width: 40px;
+                        }
+
+                        Button {
+                            text: "Cancel";
+                            control-height: 32px;
+                            layer: 1;
+                            clicked => {
+                                Folders.cancel();
+                            }
+                        }
+
+                        Button {
+                            text: "Use this folder";
+                            kind: ButtonKind.primary;
+                            enabled: Folders.name-error == "";
+                            control-height: 32px;
+                            layer: 1;
+                            clicked => {
+                                Folders.choose();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

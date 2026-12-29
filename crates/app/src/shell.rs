@@ -92,6 +92,7 @@ impl App {
     pub fn show_page(self: &Rc<Self>, page: Page) {
         if self.shell.page.replace(page) != page {
             self.clear_messages();
+            self.close_folders();
         }
         self.refresh_shell();
         self.page_shown();

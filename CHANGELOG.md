@@ -2,6 +2,12 @@
 
 This project follows the structure of Keep a Changelog and uses Semantic Versioning for release tags.
 
+## Unreleased
+
+### Added
+
+- "Choose folder" on the Upload page: walk through the folders of the bucket, however deep they are, and pick the one files go to, or make a new one inside it.
+
 ## 2.0.0
 
 The app is rewritten in Rust with Slint. It upgrades version 1 in place and keeps all data.

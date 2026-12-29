@@ -868,3 +868,103 @@ export component Card inherits Rectangle {
     border-radius: 8px;
     clip: true;
 }
+
+export struct Crumb {
+    name: string,
+    prefix: string,
+}
+
+component CrumbButton {
+    in property <string> text;
+    in property <bool> current;
+    in property <bool> first;
+    in property <int> layer: 0;
+    callback clicked <=> area.clicked;
+    height: 26px;
+    horizontal-stretch: 0;
+    max-width: 180px;
+
+    Rectangle {
+        border-radius: 4px;
+        background: root.current ? Theme.elevated : area.hovered ? Theme.hover : transparent;
+    }
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 6px;
+
+        if root.first: VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: Icons.bucket;
+                size: 13px;
+                color: Theme.text-3;
+            }
+        }
+
+        Label {
+            text: root.text;
+            color: root.current ? Theme.text : Theme.text-2;
+            font-weight: root.current ? 600 : 500;
+            // The other folders give way first.
+            min-width: min(self.preferred-width, root.current ? 140px : 24px);
+            accessible-role: none;
+        }
+    }
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        layer: root.layer;
+        label: root.current ? root.text + ", the open folder" : "Open " + root.text;
+    }
+}
+
+// The way to the open folder. Every part of it can be opened.
+export component Crumbs inherits Rectangle {
+    in property <[Crumb]> crumbs;
+    in property <int> layer: 0;
+    callback go-to(string);
+    clip: true;
+    horizontal-stretch: 1;
+    min-width: 60px;
+    accessible-role: list;
+    accessible-label: "Folder";
+
+    // The open folder stays visible if there is not enough room.
+    row-of-crumbs := HorizontalLayout {
+        x: min(0px, root.width - self.width);
+        width: max(self.min-width, min(self.preferred-width, root.width));
+        spacing: 2px;
+
+        for crumb[index] in root.crumbs: HorizontalLayout {
+            spacing: 2px;
+
+            if index > 0: VerticalLayout {
+                alignment: center;
+
+                Icon {
+                    source: Icons.chevron-right;
+                    size: 12px;
+                    color: Theme.text-3;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                CrumbButton {
+                    text: crumb.name;
+                    first: index == 0;
+                    layer: root.layer;
+                    current: index == root.crumbs.length - 1;
+                    clicked => {
+                        root.go-to(crumb.prefix);
+                    }
+                }
+            }
+        }
+    }
+}

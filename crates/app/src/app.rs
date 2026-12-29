@@ -27,7 +27,7 @@ use uploader_r2::{client::Connection, error::Error};
 use crate::{
     Layers, MainWindow, Theme as Colors, activity,
     dialogs::{self, Dialog},
-    files, inspector, notifications, settings, shell, toasts, tray, updates, upload,
+    files, folders, inspector, notifications, settings, shell, toasts, tray, updates, upload,
 };
 
 thread_local! {
@@ -117,6 +117,7 @@ pub struct App {
     pub shell: shell::State,
     pub upload: upload::State,
     pub files: files::State,
+    pub folders: folders::State,
     pub inspector: inspector::State,
     pub activity: activity::State,
     pub settings_page: settings::State,
@@ -396,6 +397,8 @@ impl App {
     fn connection_changed(self: &Rc<Self>) {
         self.refresh_shell();
         self.check_connection();
+        // It shows the folders of the old bucket.
+        self.close_folders();
         self.files_connection_changed();
     }
 
@@ -582,6 +585,7 @@ impl App {
         self.connect_toasts(&window);
         self.connect_upload(&window);
         self.connect_files(&window);
+        self.connect_folders(&window);
         self.connect_activity(&window);
         self.connect_settings(&window);
         window.window().on_close_requested(|| {
@@ -618,6 +622,7 @@ impl App {
 
     /// Destroys the window, which frees nearly all memory of the user interface.
     pub fn hide_window(&self) {
+        self.close_folders();
         if let Some(window) = self.window() {
             self.keep_placement(window.window());
         }

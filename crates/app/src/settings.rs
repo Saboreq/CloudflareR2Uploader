@@ -202,6 +202,7 @@ impl App {
     /// Opens the settings, or shows another part of them if they are open.
     pub fn open_settings(self: &Rc<Self>, section: Section) {
         self.clear_messages();
+        self.close_folders();
         self.settings_page.section.set(section);
         if self.settings_page.draft.borrow().is_none() {
             self.start_draft();
