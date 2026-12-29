@@ -39,6 +39,7 @@ export global Folders {
 component FolderEntry inherits Rectangle {
     in property <FolderRow> entry;
     in property <bool> current;
+    callback opened();
     height: 34px;
     background: root.current ? Theme.accent-wash : area.hovered ? Theme.hover : transparent;
 
@@ -89,6 +90,7 @@ component FolderEntry inherits Rectangle {
         focusable: false;
         clicked => {
             Folders.go-to(root.entry.prefix);
+            root.opened();
         }
     }
 }
@@ -272,6 +274,11 @@ export component FolderPicker inherits Rectangle {
                             for entry[index] in Folders.rows: FolderEntry {
                                 entry: entry;
                                 current: keys.has-focus && index == Folders.cursor;
+                                // A screen reader moves the focus to a row before it presses it. The row
+                                // does not take it, so it ends in the field below, where Enter chooses.
+                                opened => {
+                                    keys.focus();
+                                }
                             }
                         }
 
