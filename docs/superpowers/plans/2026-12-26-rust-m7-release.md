@@ -93,7 +93,16 @@ Ready for testing. With 74ed3a8 all runs on Windows were green: CI 52555095742 a
 
 Steps 2 to 4 of the owner's list are done. Still open:
 
-- The tests by hand above, and those in the plans of milestones 4 to 6. The most important: dragging from Explorer, which CI cannot do, the tray menu, notifications, sign-out, Narrator, and AltGr on a Polish keyboard.
-- Steps 5 to 12 of the owner's list. Nothing was tested against a real bucket or the real update address.
+- By hand: the look of the tray menu, Narrator, a real sign-out of Windows, a PC without .NET, and moving the window between screens with different scaling.
+- Steps 5 to 12 of the owner's list. Real buckets were only read. Uploading, moving and deleting still need a separate test bucket, and the real update address was not tested.
 - Removal of the .NET code, after parity is confirmed (step 10).
 - `ci.yml` also runs for this branch. Remove that when it is merged.
+
+### Tested on the owner's PC with 473c8a5
+
+- Upgrade from 1.1.0 while it ran in the tray: settings, credentials, shortcuts and the startup entry stayed, and the old files are gone. The first start removed history older than the 30 days in the settings.
+- Real buckets, reading only: connecting, changing the bucket, the list of files, and the details of an object.
+- Real drag and drop: one file, files with a folder, names in several scripts, a PDF, 400 files at once, a cancelled drag, and again after the window was hidden and reopened.
+- Tray icon: left-click, tooltip, "Still running", finished, failed and offline notifications, and a click on them. The taskbar was a stand-in, so the menu itself did not open.
+- The messages of a sign-out during an upload of 60 MB: the app ended at once, and after a restart it went on with part 5 of 12.
+- Shortcuts, AltGr with a Polish keyboard, Retry after a change of the bucket, and the "To:" line.
