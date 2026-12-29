@@ -142,7 +142,7 @@ foreach ($old in '1.0.0', '1.1.0') {
     Install $Setup
     Assert-Version2 "upgrade from $old"
     Assert ((Get-DataHash) -eq $before) "upgrade from $old`: the data is the same byte for byte"
-    Assert ((Get-RunningApp).Count -eq 0) "upgrade from $old`: a silent setup starts nothing"
+    Assert (@(Get-RunningApp).Count -eq 0) "upgrade from $old`: a silent setup starts nothing"
 }
 
 # Back to version 1 and forward again.
@@ -169,8 +169,8 @@ Assert-Version2 'upgrade while version 1 runs'
 # The way the app updates itself.
 Install $Setup @('/UPDATE=1')
 Assert-Version2 'update'
-Wait-Until { (Get-RunningApp).Count -eq 1 } 'an update starts the app again'
-$app = (Get-RunningApp)[0]
+Wait-Until { @(Get-RunningApp).Count -eq 1 } 'an update starts the app again'
+$app = @(Get-RunningApp)[0]
 $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)").CommandLine
 Assert ($commandLine -match '--show\s*$') "it was started with --show: $commandLine"
 Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'its window is open'
@@ -186,5 +186,5 @@ $data = Get-DataHash
 Uninstall
 Assert ((Get-DataHash) -eq $data) 'the data stays after the uninstall'
 Assert (Test-Path -LiteralPath $ownFile) 'so does the file of the user'
-Assert (-not (Test-Path $uninstallKey)) 'Windows does not list the app any more'
+Wait-Until { -not (Test-Path $uninstallKey) } 'Windows does not list the app any more'
 Write-Host 'Everything worked.'
