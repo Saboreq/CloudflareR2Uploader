@@ -58,6 +58,8 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
       - name: Restore the compiled packages
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -66,8 +68,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-lint-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-lint-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
+          key: rust-lint-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-lint-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -98,6 +100,8 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
       - name: Restore the compiled packages
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -106,8 +110,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
+          key: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-tests-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       - name: Make throwaway keys for the test of the signing tool
         run: .\tests\PowerShell\New-SignerTestKeys.ps1 -Folder target/signer-keys
       - name: Test
@@ -143,6 +147,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
       - name: Restore the compiled packages
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -151,8 +157,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-scripts-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-scripts-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
+          key: rust-scripts-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-scripts-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       # Also builds the setup fixture that the release-script tests below need.
       - name: Test the release rules
         run: dotnet test .\tests\CloudflareR2Uploader.UpdateSigner.Tests -c Release --nologo -v:minimal --logger trx --results-directory TestResults
@@ -182,11 +188,6 @@ jobs:
   build-test-package:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      # Compiles fast and runs slower. Only release.yml builds what people install.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
     defaults:
       run:
         shell: pwsh
@@ -196,6 +197,8 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
       - name: Restore the compiled packages
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -204,8 +207,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-package-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-package-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
+          key: rust-package-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-package-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       - name: Install Inno Setup
         run: choco install innosetup --version=6.7.1 --no-progress -y
       - name: Build and package

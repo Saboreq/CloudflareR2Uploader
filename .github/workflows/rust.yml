@@ -7,6 +7,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      extras:
+        description: Also drag files onto the app, and build the fake R2 server as a program
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full:
@@ -25,11 +30,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_RELEASE_LTO: ${{ inputs.full && 'true' || 'off' }}
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.full && '1' || '16' }}
-  CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ inputs.full && '3' || '1' }}
 
 jobs:
+  # Full of test code, which the normal program must not contain.
   programs:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -42,6 +45,9 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        if: ${{ !inputs.full }}
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
       - name: Restore the compiled packages
         id: cache
         if: ${{ !inputs.full }}
@@ -51,50 +57,25 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
-      - name: Release build
-        run: |
-          # One package at a time, because Cargo combines the features of packages that are built together.
-          cargo build -p uploader-app --release --locked
-          if ($LASTEXITCODE) { throw 'The build failed.' }
-          cargo build -p fake-r2 --release --locked
-          if ($LASTEXITCODE) { throw 'The build failed.' }
-          New-Item -ItemType Directory -Force package | Out-Null
-          Copy-Item target/release/*.exe package
+          key: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
       - name: Build the separate test program
         run: |
           cargo build -p uploader-app --features test-build --release --locked
           if ($LASTEXITCODE) { throw 'The build failed.' }
+          New-Item -ItemType Directory -Force package | Out-Null
           Copy-Item target/release/CloudflareR2Uploader.exe package/CloudflareR2Uploader-test.exe
-      - name: The normal program contains nothing of the test program
-        run: |
-          $features = cargo tree -p uploader-app -e features --locked | Out-String
-          if ($LASTEXITCODE -or $features -match 'test-build|fake-r2') { throw 'A test feature is on in the normal build.' }
-          $latin1 = [Text.Encoding]::Latin1
-          $normal = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader.exe", $latin1)
-          $test = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader-test.exe", $latin1)
+          # The job "normal-program" looks for these. They would prove nothing if this program lacked them too.
+          $test = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader-test.exe", [Text.Encoding]::Latin1)
           foreach ($marker in 'R2_TEST_DATA', 'R2_TEST_INSTANCE', '--self-test', 'fake-secret-key') {
-            if ($normal.Contains($marker)) { throw "The normal program contains $marker." }
-            if (-not $test.Contains($marker)) { throw "$marker proves nothing, because the test program lacks it too." }
+            if (-not $test.Contains($marker)) { throw "The test program lacks $marker." }
           }
-          # The OpenGL renderer would be preferred, and needs far more memory.
-          if ((cargo tree -p uploader-app -e normal --locked | Out-String) -match 'femtovg|glutin') { throw 'The OpenGL renderer is part of the program.' }
-          if ($normal.IndexOf('opengl32', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'The program uses OpenGL.' }
-          $env:R2_TEST_DATA = "$PWD/target/must-stay-empty"
-          New-Item -ItemType Directory $env:R2_TEST_DATA | Out-Null
-          foreach ($launch in '--background', '--show') {
-            $app = Start-Process package/CloudflareR2Uploader.exe $launch -PassThru
-            Start-Sleep 8
-            if ($app.HasExited) { throw "The normal program ended with code $($app.ExitCode)." }
-            $app.Refresh()
-            $megabytes = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
-            "Private memory with ${launch}: $megabytes MB"
-            if ($megabytes -gt 80) { throw 'The program uses more memory than version 1.x.' }
-            $app.Kill()
-            $app.WaitForExit()
-          }
-          if (Get-ChildItem $env:R2_TEST_DATA) { throw 'The normal program used the test folder.' }
+      - name: Build the fake R2 server as a program
+        if: ${{ inputs.extras }}
+        run: |
+          cargo build -p fake-r2 --release --locked
+          if ($LASTEXITCODE) { throw 'The build failed.' }
+          Copy-Item target/release/fake-r2.exe package
       - name: Use the app and save screenshots
         run: |
           $env:R2_TEST_DATA = "$PWD/target/self-test"
@@ -105,7 +86,7 @@ jobs:
           if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
       # The desktop of the build machine is not always fit for this, so it is only a hint, and only on request.
       - name: Drag files onto the app from another process
-        if: github.event_name == 'workflow_dispatch'
+        if: ${{ inputs.extras }}
         continue-on-error: true
         run: |
           $env:R2_TEST_DATA = "$PWD/target/drops"
@@ -132,6 +113,91 @@ jobs:
         if: always()
         with:
           name: rust-windows
+          path: package
+          if-no-files-found: error
+      # Only the packages of others: our own code is compiled in every run.
+      - name: Leave our own code out of the cache
+        if: steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && !inputs.full
+        run: cargo clean --release -p uploader-app -p uploader-core -p uploader-platform -p uploader-r2 -p fake-r2 -p update-signer
+      - name: Keep the compiled packages for the next run
+        if: steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && !inputs.full
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  normal-program:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the Rust version from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Compile fast
+        if: ${{ !inputs.full }}
+        run: Copy-Item .github/cargo-fast.toml (Join-Path $HOME '.cargo/config.toml')
+      - name: Restore the compiled packages
+        id: cache
+        if: ${{ !inputs.full }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-normal-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-normal-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml', '.github/cargo-fast.toml') }}-
+      - name: Build the normal program
+        run: |
+          cargo build -p uploader-app --release --locked
+          if ($LASTEXITCODE) { throw 'The build failed.' }
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item target/release/CloudflareR2Uploader.exe package
+      - name: The normal program contains nothing of the test program
+        run: |
+          $features = cargo tree -p uploader-app -e features --locked | Out-String
+          if ($LASTEXITCODE -or $features -match 'test-build|fake-r2') { throw 'A test feature is on in the normal build.' }
+          $latin1 = [Text.Encoding]::Latin1
+          $normal = [IO.File]::ReadAllText("$PWD/package/CloudflareR2Uploader.exe", $latin1)
+          foreach ($marker in 'R2_TEST_DATA', 'R2_TEST_INSTANCE', '--self-test', 'fake-secret-key') {
+            if ($normal.Contains($marker)) { throw "The normal program contains $marker." }
+          }
+          # The OpenGL renderer would be preferred, and needs far more memory.
+          if ((cargo tree -p uploader-app -e normal --locked | Out-String) -match 'femtovg|glutin') { throw 'The OpenGL renderer is part of the program.' }
+          if ($normal.IndexOf('opengl32', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw 'The program uses OpenGL.' }
+          $env:R2_TEST_DATA = "$PWD/target/must-stay-empty"
+          New-Item -ItemType Directory $env:R2_TEST_DATA | Out-Null
+          foreach ($launch in '--background', '--show') {
+            $app = Start-Process package/CloudflareR2Uploader.exe $launch -PassThru
+            Start-Sleep 8
+            if ($app.HasExited) { throw "The normal program ended with code $($app.ExitCode)." }
+            $app.Refresh()
+            $megabytes = [math]::Round($app.PrivateMemorySize64 / 1MB, 1)
+            "Private memory with ${launch}: $megabytes MB"
+            if ($megabytes -gt 80) { throw 'The program uses more memory than version 1.x.' }
+            $app.Kill()
+            $app.WaitForExit()
+          }
+          if (Get-ChildItem $env:R2_TEST_DATA) { throw 'The normal program used the test folder.' }
+      - name: Checksums
+        if: always()
+        run: |
+          Get-ChildItem package -File -Filter *.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+          } | Set-Content package/SHA256SUMS.txt
+          Get-Content package/SHA256SUMS.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: rust-windows-normal
           path: package
           if-no-files-found: error
       # Only the packages of others: our own code is compiled in every run.

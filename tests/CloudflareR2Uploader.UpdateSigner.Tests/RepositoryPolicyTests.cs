@@ -474,7 +474,12 @@ SOFTWARE.
             StringAssert.Contains(release, "uses: ./.github/workflows/ci.yml");
             StringAssert.Contains(release, "uses: ./.github/workflows/rust.yml");
             StringAssert.Contains(release, "full: true");
-            Assert.IsFalse(release.Contains("CARGO_PROFILE", StringComparison.Ordinal), "A release uses the settings in Cargo.toml.");
+            foreach (string setting in new[] { "CARGO_PROFILE", "cargo-fast.toml" })
+                Assert.IsFalse(release.Contains(setting, StringComparison.Ordinal), "A release uses the settings in Cargo.toml.");
+            Assert.AreEqual(
+                Regex.Count(rust, "Copy-Item \\.github/cargo-fast\\.toml"),
+                Regex.Count(rust, @"- name: Compile fast\n        if: \$\{\{ !inputs\.full \}\}\n"),
+                "The programs of a release are compiled like the release.");
         }
 
         [TestMethod]
