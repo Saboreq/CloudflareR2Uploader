@@ -40,7 +40,18 @@ function Get-PublishedSetup([string]$Version) {
     $path = Join-Path $work "CloudflareR2Uploader-v$Version-Setup.exe"
     if (-not (Test-Path -LiteralPath $path)) {
         $url = "https://github.com/Saboreq/CloudflareR2Uploader/releases/download/v$Version/$(Split-Path $path -Leaf)"
-        Invoke-WebRequest -Uri $url -OutFile $path
+        # Without limits a stalled connection waits for as long as the job may run.
+        $limits = @{ ConnectionTimeoutSeconds = 20; OperationTimeoutSeconds = 20 }
+        for ($attempt = 1; ; $attempt++) {
+            Write-Host "downloading setup $Version, attempt $attempt"
+            try { Invoke-WebRequest -Uri $url -OutFile $path @limits; break }
+            catch {
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                if ($attempt -eq 4) { throw }
+                Write-Host "that failed: $($_.Exception.Message)"
+                Start-Sleep -Seconds (5 * $attempt)
+            }
+        }
     }
     $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     if ($hash -ne $published[$Version]) { throw "The published setup $Version has another checksum." }
@@ -50,6 +61,7 @@ function Get-PublishedSetup([string]$Version) {
 function Install([string]$Path, [string[]]$More = @()) {
     $log = Join-Path $work "setup-$([guid]::NewGuid().ToString('N')).log"
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=`"$log`"") + $More
+    Write-Host "running $(Split-Path $Path -Leaf) $More"
     $process = Start-Process -FilePath $Path -ArgumentList $arguments -PassThru
     if (-not $process.WaitForExit(120000)) { $process.Kill(); throw "The setup did not end. $(Get-Content $log -Raw)" }
     if ($process.ExitCode) { throw "The setup ended with code $($process.ExitCode). $(Get-Content $log -Raw)" }

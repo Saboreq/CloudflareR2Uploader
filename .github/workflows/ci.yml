@@ -220,6 +220,8 @@ jobs:
           path: dist/CloudflareR2Uploader-v*-Setup.exe
           if-no-files-found: error
       - name: Upgrade, go back, update, and uninstall
+        # It takes half a minute. A hang must not hold everything up until the job ends.
+        timeout-minutes: 6
         run: |
           $setup = (Get-Item dist/CloudflareR2Uploader-v*-Setup.exe).FullName
           $version = [regex]::Match((Split-Path $setup -Leaf), '-v(.+)-Setup\.exe$').Groups[1].Value
