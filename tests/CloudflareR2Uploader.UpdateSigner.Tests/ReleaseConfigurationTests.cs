@@ -52,7 +52,7 @@ namespace CloudflareR2Uploader.Tests
             int installerResolution = script.IndexOf("$installer = [System.IO.Path]::GetFullPath", StringComparison.Ordinal);
             int aliasRejection = script.IndexOf("Test-PathsIdentifySameFile $installer $signerCertificate", StringComparison.Ordinal);
             int credibleInstallerCheck = script.IndexOf("Assert-CredibleInstaller $installer $signerCertificate", StringComparison.Ordinal);
-            int firstChild = script.IndexOf("& $dotnet.Source build", StringComparison.Ordinal);
+            int firstChild = script.IndexOf("Build-UpdateSigner -RepositoryRoot", StringComparison.Ordinal);
             Assert.IsTrue(installerResolution >= 0 && aliasRejection > installerResolution);
             Assert.IsTrue(credibleInstallerCheck > aliasRejection && firstChild > credibleInstallerCheck);
             StringAssert.Contains(script, "The installer must not contain the signing certificate bytes.");
@@ -175,7 +175,7 @@ namespace CloudflareR2Uploader.Tests
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
 
             int rejection = script.IndexOf("InstallerPath cannot be supplied unless SkipBuild is set.", StringComparison.Ordinal);
-            int firstChild = script.IndexOf("& $dotnet.Source build", StringComparison.Ordinal);
+            int firstChild = script.IndexOf("Build-UpdateSigner -RepositoryRoot", StringComparison.Ordinal);
             Assert.IsTrue(rejection >= 0 && firstChild > rejection);
             StringAssert.Contains(harness, "fresh-build-custom-installer");
             StringAssert.Contains(harness, "A stale custom installer started a child process.");
@@ -216,24 +216,22 @@ namespace CloudflareR2Uploader.Tests
             string ci = ReadRepositoryFile(".github", "workflows", "ci.yml");
             string release = ReadRepositoryFile(".github", "workflows", "release.yml");
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
-            string signerTests = ReadRepositoryFile(
-                "tests", "CloudflareR2Uploader.UpdateSigner.Tests", "SignerCommandTests.cs");
 
             StringAssert.Contains(harness, "$genuineInstallerVersion");
             StringAssert.Contains(harness, "FileMajorPart");
             StringAssert.Contains(harness, "FileMinorPart");
             StringAssert.Contains(harness, "FileBuildPart");
             Assert.IsFalse(harness.Contains("-Version '2.0.0'", StringComparison.Ordinal));
-            StringAssert.Contains(signerTests, "FixtureSemanticVersion()");
-            StringAssert.Contains(ci, "BUILD_VERSION: 0.0.0-ci.${{ github.run_number }}");
+            StringAssert.Contains(build, "if ($Version -cne $cargoVersion) { throw");
             StringAssert.Contains(release, "Version = $env:RELEASE_VERSION");
             foreach (string workflow in new[] { ci, release })
             {
                 int releaseBuild = workflow.IndexOf("Build-Release.ps1", StringComparison.Ordinal);
+                int fixtureBuild = workflow.IndexOf("dotnet test", StringComparison.Ordinal);
                 int behavioralHarness = workflow.IndexOf("Test-UpdateReleaseScripts.ps1", StringComparison.Ordinal);
                 Assert.IsTrue(
-                    releaseBuild >= 0 && behavioralHarness > releaseBuild,
-                    "The fixture must be built with the workflow's global version before the harness derives it.");
+                    releaseBuild >= 0 && fixtureBuild > releaseBuild && behavioralHarness > fixtureBuild,
+                    "The harness needs the setup fixture, which the .NET test run builds.");
             }
 
             foreach (string contract in new[] { build, publisher, release })
@@ -252,7 +250,7 @@ namespace CloudflareR2Uploader.Tests
             }
 
             int publisherVersionValidation = publisher.IndexOf("$Version -notmatch", StringComparison.Ordinal);
-            int publisherFirstChild = publisher.IndexOf("Get-Command dotnet", StringComparison.Ordinal);
+            int publisherFirstChild = publisher.IndexOf("Get-Command cargo", StringComparison.Ordinal);
             Assert.IsTrue(
                 publisherVersionValidation >= 0 && publisherFirstChild > publisherVersionValidation,
                 "Publisher SemVer validation must precede child discovery.");
@@ -280,8 +278,8 @@ namespace CloudflareR2Uploader.Tests
 
             StringAssert.Contains(
                 build,
-                "$dotnet = @(Get-Command dotnet -CommandType Application -ErrorAction Stop)[0]");
-            foreach (string command in new[] { "dotnet", "npx", "curl" })
+                "$cargo = @(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]");
+            foreach (string command in new[] { "cargo", "npx", "curl" })
             {
                 StringAssert.Contains(
                     publisher,
@@ -289,7 +287,7 @@ namespace CloudflareR2Uploader.Tests
             }
             StringAssert.Contains(
                 harness,
-                "$realDotnet = (@(Get-Command dotnet -CommandType Application -ErrorAction Stop)[0]).Source");
+                "$realCargo = (@(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]).Source");
         }
 
         [TestMethod]
@@ -299,7 +297,7 @@ namespace CloudflareR2Uploader.Tests
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
 
             int bucketValidation = publisher.IndexOf("$BucketName -cnotmatch", StringComparison.Ordinal);
-            int childDiscovery = publisher.IndexOf("Get-Command dotnet", StringComparison.Ordinal);
+            int childDiscovery = publisher.IndexOf("Get-Command cargo", StringComparison.Ordinal);
             Assert.IsTrue(
                 bucketValidation >= 0 && childDiscovery > bucketValidation,
                 "Lowercase bucket validation must be case-sensitive and precede child discovery.");
@@ -311,11 +309,9 @@ namespace CloudflareR2Uploader.Tests
         }
 
         [TestMethod]
-        public void Publisher_OmitsEmptyNativeNotesAndSignerDefaultsMissingNotes()
+        public void Publisher_OmitsEmptyNativeNotes()
         {
             string publisher = ReadRepositoryFile("deploy", "Publish-CloudflareUpdate.ps1");
-            string signer = ReadRepositoryFile(
-                "tools", "CloudflareR2Uploader.UpdateSigner", "Program.cs");
 
             StringAssert.Contains(publisher, "$signArguments = @(");
             StringAssert.Contains(publisher, "if (-not [string]::IsNullOrEmpty($ReleaseNotes))");
@@ -324,10 +320,6 @@ namespace CloudflareR2Uploader.Tests
             Assert.IsFalse(
                 publisher.Contains("'--notes', $ReleaseNotes,", StringComparison.Ordinal),
                 "Empty notes must not depend on native empty-argument preservation.");
-            StringAssert.Contains(signer, "SignOptionalValueOptions = [\"--notes\"];");
-            StringAssert.Contains(signer, "SignOptionalValueOptions,");
-            StringAssert.Contains(signer, "options.TryGetValue(\"--notes\"");
-            StringAssert.Contains(signer, "[--notes TEXT]");
         }
 
         [TestMethod]
@@ -482,8 +474,8 @@ namespace CloudflareR2Uploader.Tests
             string harness = ReadRepositoryFile("tests", "PowerShell", "Test-UpdateReleaseScripts.ps1");
 
             StringAssert.Contains(harness, "CreateSelfSigned");
-            StringAssert.Contains(harness, "UPDATE_RELEASE_TEST_REAL_DOTNET");
-            StringAssert.Contains(harness, "& $env:UPDATE_RELEASE_TEST_REAL_DOTNET @args");
+            StringAssert.Contains(harness, "$realSigner = Build-UpdateSigner");
+            StringAssert.Contains(harness, "& $env:UPDATE_RELEASE_TEST_REAL_SIGNER @args");
             StringAssert.Contains(harness, "curl-fake.ps1");
             Assert.IsFalse(harness.Contains("signature = 'synthetic'", StringComparison.Ordinal));
             Assert.IsFalse(harness.Contains("'verify' { exit 0 }", StringComparison.Ordinal));
@@ -622,7 +614,7 @@ namespace CloudflareR2Uploader.Tests
         private static string ReadRepositoryFile(params string[] segments)
         {
             DirectoryInfo directory = new DirectoryInfo(AppContext.BaseDirectory);
-            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "CloudflareR2Uploader.sln")))
+            while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Cargo.lock")))
                 directory = directory.Parent;
             Assert.IsNotNull(directory, "Repository root was not found from the test output directory.");
 

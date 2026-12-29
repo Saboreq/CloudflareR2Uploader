@@ -8,10 +8,12 @@ $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'
 $buildScript = Join-Path $repositoryRoot 'build\Build-Release.ps1'
 $innoRegistrationScript = Join-Path $repositoryRoot 'build\InnoSetupRegistration.ps1'
 $publishScript = Join-Path $repositoryRoot 'deploy\Publish-CloudflareUpdate.ps1'
-$signerAssembly = Join-Path $repositoryRoot 'tools\CloudflareR2Uploader.UpdateSigner\bin\Release\net10.0\CloudflareR2Uploader.UpdateSigner.dll'
+$cargoBuildScript = Join-Path $repositoryRoot 'build\CargoBuild.ps1'
 $genuineInstallerAssembly = Join-Path $repositoryRoot 'tests\CloudflareR2Uploader.UpdateSigner.Tests\bin\Release\net10.0\CloudflareR2Uploader.UpdateSigner.Tests.dll'
-$realDotnet = (@(Get-Command dotnet -CommandType Application -ErrorAction Stop)[0]).Source
 . $innoRegistrationScript
+. $cargoBuildScript
+$realCargo = (@(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]).Source
+$realSigner = Build-UpdateSigner -RepositoryRoot $repositoryRoot -Cargo $realCargo
 if (-not (Test-Path -LiteralPath $genuineInstallerAssembly -PathType Leaf)) {
     throw 'The genuine PE fixture assembly must be built before the PowerShell behavioral tests.'
 }
@@ -168,8 +170,6 @@ function Write-GenuineInstallerPe([string]$Path) {
 }
 
 function Test-BuildReleaseValidation {
-    Assert-True (Test-Path -LiteralPath $signerAssembly -PathType Leaf) 'Build the signer before running the PowerShell behavioral tests.'
-
     $temporary = New-TestDirectory 'build-validation'
     $originalPath = $env:PATH
     try {
@@ -179,7 +179,7 @@ function Test-BuildReleaseValidation {
         $env:UPDATE_RELEASE_TEST_LOG = Join-Path $temporary 'commands.log'
         $env:UPDATE_RELEASE_TEST_MODE = 'build-validation'
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = 'UPDATE_RELEASE_TEST_ABSENT_SECRET'
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         [Environment]::SetEnvironmentVariable($env:UPDATE_RELEASE_TEST_SECRET_NAME, $null)
         $missingCompiler = Join-Path $temporary 'missing-iscc.exe'
         $registeredCompiler = Resolve-InnoSetupCompilerRegistration -RequiredVersion '6.7.1'
@@ -224,7 +224,7 @@ function Test-BuildReleaseValidation {
     }
     finally {
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -247,7 +247,7 @@ function Test-BuildReleaseInnoRegistrationBoundary {
         $env:UPDATE_RELEASE_TEST_LOG = Join-Path $temporary 'commands.log'
         $env:UPDATE_RELEASE_TEST_MODE = 'unregistered-inno-compiler'
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = 'UPDATE_RELEASE_TEST_ABSENT_SECRET'
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         [Environment]::SetEnvironmentVariable($env:UPDATE_RELEASE_TEST_SECRET_NAME, $null)
         $unregisteredCompiler = Join-Path $temporary 'ISCC.exe'
         Copy-Item -LiteralPath $registeredCompiler -Destination $unregisteredCompiler
@@ -270,7 +270,7 @@ function Test-BuildReleaseInnoRegistrationBoundary {
     }
     finally {
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -460,7 +460,7 @@ function Test-SemanticVersionValidation {
         $env:UPDATE_RELEASE_TEST_LOG = $log
         $env:UPDATE_RELEASE_TEST_MODE = 'semantic-version-validation'
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         $maximumLengthVersion = $genuineInstallerVersion + '-' +
             ('a' * (128 - $genuineInstallerVersion.Length - 1))
         $overMaximumLengthVersion = $maximumLengthVersion + 'a'
@@ -547,34 +547,47 @@ function Test-SemanticVersionValidation {
     finally {
         [Environment]::SetEnvironmentVariable($secretName, $null)
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
 
 function Write-FakeCommands([string]$BinDirectory) {
     [System.IO.Directory]::CreateDirectory($BinDirectory) | Out-Null
-    foreach ($command in @('dotnet', 'npx', 'curl')) {
+    foreach ($command in @('cargo', 'signer', 'npx', 'curl')) {
         [System.IO.File]::WriteAllText(
             (Join-Path $BinDirectory ($command + '.cmd')),
             ('@pwsh -NoLogo -NoProfile -File "%~dp0' + $command + '-fake.ps1" %*' + "`r`n"),
             [System.Text.Encoding]::ASCII)
     }
 
-    $dotnetFake = @'
+    # Stands in for building the signer: reports the wrapper below as the program Cargo built.
+    $cargoFake = @'
 $ErrorActionPreference = 'Stop'
 $secret = [Environment]::GetEnvironmentVariable($env:UPDATE_RELEASE_TEST_SECRET_NAME)
 $state = if ([string]::IsNullOrEmpty($secret)) { 'absent' } else { 'present' }
-$kind = if ($args[0] -eq 'build') { 'dotnet-build' } else { 'signer-' + $args[1] }
-Add-Content -LiteralPath $env:UPDATE_RELEASE_TEST_LOG -Value ($kind + '|' + $state)
-if ($kind -eq 'dotnet-build') { exit 0 }
+Add-Content -LiteralPath $env:UPDATE_RELEASE_TEST_LOG -Value ('cargo-' + $args[0] + '|' + $state)
+if ($args[0] -ne 'build') { exit 2 }
+$signer = Join-Path $PSScriptRoot 'signer.cmd'
+[Console]::Out.WriteLine((@{ reason = 'compiler-artifact'; executable = $signer } | ConvertTo-Json -Compress))
+exit 0
+'@
+    [System.IO.File]::WriteAllText(
+        (Join-Path $BinDirectory 'cargo-fake.ps1'), $cargoFake, [System.Text.UTF8Encoding]::new($false))
 
-if ($args[1] -eq 'sign' -and $env:UPDATE_RELEASE_TEST_MODE -eq 'source-mutation') {
+    # Notes the call, attacks at the moment of signing, then runs the real signer.
+    $signerFake = @'
+$ErrorActionPreference = 'Stop'
+$secret = [Environment]::GetEnvironmentVariable($env:UPDATE_RELEASE_TEST_SECRET_NAME)
+$state = if ([string]::IsNullOrEmpty($secret)) { 'absent' } else { 'present' }
+Add-Content -LiteralPath $env:UPDATE_RELEASE_TEST_LOG -Value ('signer-' + $args[0] + '|' + $state)
+
+if ($args[0] -eq 'sign' -and $env:UPDATE_RELEASE_TEST_MODE -eq 'source-mutation') {
     $bytes = [System.IO.File]::ReadAllBytes($env:UPDATE_RELEASE_TEST_SOURCE_INSTALLER)
     $bytes[0x100] = $bytes[0x100] -bxor 0xff
     [System.IO.File]::WriteAllBytes($env:UPDATE_RELEASE_TEST_SOURCE_INSTALLER, $bytes)
 }
-if ($args[1] -eq 'sign' -and $env:UPDATE_RELEASE_TEST_MODE -eq 'validation-boundary-swap') {
+if ($args[0] -eq 'sign' -and $env:UPDATE_RELEASE_TEST_MODE -eq 'validation-boundary-swap') {
     $installerIndex = [Array]::IndexOf($args, '--installer')
     $snapshot = $args[$installerIndex + 1]
     try {
@@ -587,11 +600,11 @@ if ($args[1] -eq 'sign' -and $env:UPDATE_RELEASE_TEST_MODE -eq 'validation-bound
     }
 }
 
-& $env:UPDATE_RELEASE_TEST_REAL_DOTNET @args
+& $env:UPDATE_RELEASE_TEST_REAL_SIGNER @args
 exit $LASTEXITCODE
 '@
     [System.IO.File]::WriteAllText(
-        (Join-Path $BinDirectory 'dotnet-fake.ps1'), $dotnetFake, [System.Text.UTF8Encoding]::new($false))
+        (Join-Path $BinDirectory 'signer-fake.ps1'), $signerFake, [System.Text.UTF8Encoding]::new($false))
 
     $npxFake = @'
 $ErrorActionPreference = 'Stop'
@@ -807,14 +820,14 @@ function Invoke-PublisherCase(
         $env:UPDATE_RELEASE_TEST_BUCKET = 'test-bucket'
         $env:UPDATE_RELEASE_TEST_MODE = $Mode
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         $env:UPDATE_RELEASE_TEST_SOURCE_INSTALLER = $installer
         $env:UPDATE_RELEASE_TEST_PFX = $certificate
         $env:UPDATE_RELEASE_TEST_HANG_CHILD_PID = Join-Path $paths 'hanging-child.pid'
         if ($Mode -eq 'public-stale') {
             $staleManifest = Join-Path $paths 'stale-manifest.json'
             [Environment]::SetEnvironmentVariable($secretName, $secretValue)
-            & $realDotnet $signerAssembly sign --pfx $certificate --password-env $secretName `
+            & $realSigner sign --pfx $certificate --password-env $secretName `
                 --version ($genuineInstallerVersion + '-stale') --installer $installer `
                 --installer-url ("https://updates.example.test/updates/releases/$genuineInstallerVersion-stale/old-Setup.exe") `
                 --notes 'stale fixture' --output $staleManifest *> $null
@@ -966,7 +979,7 @@ function Invoke-PublisherCase(
                 finally { $hangingChild.Dispose() }
             }
         }
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_REMOTE,Env:UPDATE_RELEASE_TEST_BUCKET,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET,Env:UPDATE_RELEASE_TEST_SOURCE_INSTALLER,Env:UPDATE_RELEASE_TEST_PFX,Env:UPDATE_RELEASE_TEST_STALE_MANIFEST,Env:UPDATE_RELEASE_TEST_HANG_CHILD_PID -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_REMOTE,Env:UPDATE_RELEASE_TEST_BUCKET,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER,Env:UPDATE_RELEASE_TEST_SOURCE_INSTALLER,Env:UPDATE_RELEASE_TEST_PFX,Env:UPDATE_RELEASE_TEST_STALE_MANIFEST,Env:UPDATE_RELEASE_TEST_HANG_CHILD_PID -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -1013,7 +1026,7 @@ function Test-PublisherConsumesPasswordOnEveryFailure {
         $env:PATH = $bin + [System.IO.Path]::PathSeparator + $originalPath
         $env:UPDATE_RELEASE_TEST_LOG = $log
         $env:UPDATE_RELEASE_TEST_MODE = 'preflight'
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         $certificate = Join-Path $temporary 'signer.pfx'
         $installer = Join-Path $temporary 'Setup.exe'
         $password = New-TestPassword
@@ -1055,7 +1068,7 @@ function Test-PublisherConsumesPasswordOnEveryFailure {
     }
     finally {
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_REAL_DOTNET,Env:UPDATE_RELEASE_TEST_SECRET_NAME -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_REAL_SIGNER,Env:UPDATE_RELEASE_TEST_SECRET_NAME -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -1073,7 +1086,7 @@ function Test-PublisherRejectsFreshBuildCustomInstallerBeforeWork {
         $env:UPDATE_RELEASE_TEST_LOG = $log
         $env:UPDATE_RELEASE_TEST_MODE = 'fresh-build-custom-installer'
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         $certificate = Join-Path $temporary 'signer.pfx'
         $installer = Join-Path $temporary 'stale-custom-installer.exe'
         New-EphemeralPfx $certificate $password
@@ -1094,7 +1107,7 @@ function Test-PublisherRejectsFreshBuildCustomInstallerBeforeWork {
     finally {
         [Environment]::SetEnvironmentVariable($secretName, $null)
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -1140,14 +1153,15 @@ function Test-PublisherRejectsInvalidInstallerMetadataBeforePublication {
         $env:PATH = $bin + [System.IO.Path]::PathSeparator + $originalPath
         $env:UPDATE_RELEASE_TEST_LOG = $log
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
         $certificate = Join-Path $temporary 'signer.pfx'
         New-EphemeralPfx $certificate $password
 
         $stub = Join-Path $temporary 'metadata-stub.exe'
         Write-MinimalPe $stub 0x41
         $wrongProduct = Join-Path $temporary 'metadata-wrong-product.exe'
-        Copy-Item -LiteralPath $signerAssembly -Destination $wrongProduct
+        # A real program with version data of its own, but not our setup program.
+        Copy-Item -LiteralPath (Join-Path $PSHOME 'pwsh.dll') -Destination $wrongProduct
         $wrongVersion = Join-Path $temporary 'metadata-wrong-version.exe'
         Write-GenuineInstallerPe $wrongVersion
         $malformed = Join-Path $temporary 'metadata-malformed.exe'
@@ -1188,7 +1202,7 @@ function Test-PublisherRejectsInvalidInstallerMetadataBeforePublication {
     finally {
         [Environment]::SetEnvironmentVariable($secretName, $null)
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }
@@ -1206,7 +1220,7 @@ function Test-PublisherRejectsInstallerCertificateAliasesBeforeWork {
         $env:UPDATE_RELEASE_TEST_LOG = $log
         $env:UPDATE_RELEASE_TEST_MODE = 'alias-preflight'
         $env:UPDATE_RELEASE_TEST_SECRET_NAME = $secretName
-        $env:UPDATE_RELEASE_TEST_REAL_DOTNET = $realDotnet
+        $env:UPDATE_RELEASE_TEST_REAL_SIGNER = $realSigner
 
         $certificate = Join-Path $temporary 'signing-material.pfx'
         New-EphemeralPfx $certificate $password
@@ -1258,7 +1272,7 @@ function Test-PublisherRejectsInstallerCertificateAliasesBeforeWork {
     finally {
         [Environment]::SetEnvironmentVariable($secretName, $null)
         $env:PATH = $originalPath
-        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_DOTNET -ErrorAction SilentlyContinue
+        Remove-Item Env:UPDATE_RELEASE_TEST_LOG,Env:UPDATE_RELEASE_TEST_MODE,Env:UPDATE_RELEASE_TEST_SECRET_NAME,Env:UPDATE_RELEASE_TEST_REAL_SIGNER -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }
     }
 }

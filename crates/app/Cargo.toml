@@ -1,0 +1,65 @@
+[package]
+name = "uploader-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Cloudflare R2 Uploader."
+
+[[bin]]
+name = "CloudflareR2Uploader"
+path = "src/main.rs"
+
+[features]
+# A separate program for tests. It takes its data folder and instance name from the environment, accepts
+# http://127.0.0.1 as an endpoint, and can save screenshots. Never part of a release.
+test-build = ["dep:fake-r2", "dep:i-slint-backend-testing", "dep:png", "uploader-platform/test-build", "uploader-r2/test-build"]
+
+[dependencies]
+fake-r2 = { workspace = true, optional = true }
+i-slint-backend-testing = { version = "=1.19.1", optional = true }
+# Only the formats that have a preview. Used in the preview process.
+image = { version = "0.25", default-features = false, features = [
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "png",
+    "tiff",
+    "webp",
+] }
+kamadak-exif = "0.6.2"
+png = { version = "0.18", optional = true }
+# Without the default features, because those include a renderer that uses OpenGL. It takes more than 100 MB
+# of memory and would be preferred over the software renderer.
+slint = { version = "~1.19", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-software",
+    "std",
+    "system-tray",
+    "unstable-fontique-012",
+    "unstable-winit-030",
+] }
+tokio = { workspace = true, features = [
+    "io-util",
+    "macros",
+    "process",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+tokio-util = "0.7"
+uploader-core.workspace = true
+uploader-platform.workspace = true
+uploader-r2.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+tempfile.workspace = true
+
+[build-dependencies]
+slint-build = "~1.19"
+winresource = { version = "0.1", default-features = false }

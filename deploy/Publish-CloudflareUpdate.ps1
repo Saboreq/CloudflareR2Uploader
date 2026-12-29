@@ -33,8 +33,7 @@ try {
     Set-StrictMode -Version 2.0
 
     $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    $signerProject = Join-Path $repositoryRoot 'tools\CloudflareR2Uploader.UpdateSigner\CloudflareR2Uploader.UpdateSigner.csproj'
-    $signerAssembly = Join-Path $repositoryRoot 'tools\CloudflareR2Uploader.UpdateSigner\bin\Release\net10.0\CloudflareR2Uploader.UpdateSigner.dll'
+    . (Join-Path $repositoryRoot 'build\CargoBuild.ps1')
     $maximumInstallerBytes = 256L * 1024L * 1024L
     $maximumManifestBytes = 64L * 1024L
 
@@ -135,12 +134,12 @@ try {
         )
 
         if ($CaptureOutput) {
-            $captured = (& $dotnet.Source $signerAssembly @Arguments | Out-String).Trim()
+            $captured = (& $signer @Arguments | Out-String).Trim()
             if ($LASTEXITCODE -ne 0) { throw 'The update signer command failed.' }
             return $captured
         }
 
-        & $dotnet.Source $signerAssembly @Arguments
+        & $signer @Arguments
         if ($LASTEXITCODE -ne 0) { throw 'The update signer command failed.' }
     }
 
@@ -431,13 +430,11 @@ try {
     }
 
     # No child process can start before the installer/certificate path and byte guards above.
-    $dotnet = @(Get-Command dotnet -CommandType Application -ErrorAction Stop)[0]
+    $cargo = @(Get-Command cargo -CommandType Application -ErrorAction Stop)[0]
     $npx = @(Get-Command npx -CommandType Application -ErrorAction Stop)[0]
     $curl = @(Get-Command curl -CommandType Application -ErrorAction Stop)[0]
 
-    & $dotnet.Source build $signerProject -c Release --nologo -v:minimal
-    if ($LASTEXITCODE -ne 0) { throw 'The update signer build failed.' }
-    if (-not (Test-Path -LiteralPath $signerAssembly -PathType Leaf)) { throw 'The update signer assembly is missing.' }
+    $signer = Build-UpdateSigner -RepositoryRoot $repositoryRoot -Cargo $cargo.Source
 
     if ($SkipBuild) {
         $installerSourceLock = [System.IO.File]::Open(

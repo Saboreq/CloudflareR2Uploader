@@ -1,7 +1,18 @@
 version: 2
 updates:
-  - package-ecosystem: nuget
+  - package-ecosystem: cargo
     directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Warsaw
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: nuget
+    directory: /tests/CloudflareR2Uploader.UpdateSigner.Tests
     schedule:
       interval: weekly
       day: monday

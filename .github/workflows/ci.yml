@@ -11,28 +11,72 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Every pushed state gets a complete run.
+  group: ci-${{ github.sha }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
 jobs:
-  build-test-package:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the Rust version from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Install cargo-deny
+        env:
+          CARGO_DENY: cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --output "$RUNNER_TEMP/cargo-deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$CARGO_DENY.tar.gz"
+          echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$CARGO_DENY" >> "$GITHUB_PATH"
+      - name: Check licences and known flaws of the dependencies
+        run: cargo deny --locked check
+
+  build-test-package:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 10.0.x
+      - name: Install the Rust version from rust-toolchain.toml
+        shell: pwsh
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Format
+        shell: pwsh
+        run: cargo fmt --all --check
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --version=6.7.1 --no-progress -y
-      - name: Restore, build, test, and package
+      - name: Make throwaway keys for the test of the signing tool
+        shell: pwsh
+        run: .\tests\PowerShell\New-SignerTestKeys.ps1 -Folder target/signer-keys
+      - name: Test, build, and package
         shell: pwsh
         env:
-          BUILD_VERSION: 0.0.0-ci.${{ github.run_number }}
-        run: |
-          $parameters = @{ Version = $env:BUILD_VERSION }
-          & .\build\Build-Release.ps1 @parameters
+          SIGNER_TEST_KEYS: ${{ github.workspace }}/target/signer-keys
+        run: .\build\Build-Release.ps1
+      # Also builds the setup fixture that the release-script tests below need.
+      - name: Test the release rules
+        shell: pwsh
+        run: dotnet test .\tests\CloudflareR2Uploader.UpdateSigner.Tests -c Release --nologo -v:minimal --logger trx --results-directory TestResults
       - name: Test release-script security contracts
         shell: pwsh
         run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1
@@ -43,6 +87,12 @@ jobs:
           name: cloudflare-r2-uploader-windows
           path: dist/CloudflareR2Uploader-v*-Setup.exe
           if-no-files-found: error
+      - name: Upgrade, go back, update, and uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist/CloudflareR2Uploader-v*-Setup.exe).FullName
+          $version = [regex]::Match((Split-Path $setup -Leaf), '-v(.+)-Setup\.exe$').Groups[1].Value
+          .\tests\PowerShell\Test-InstallerUpgrade.ps1 -Setup $setup -ExpectedVersion $version
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

@@ -1,0 +1,47 @@
+// Colours and sizes. Every text colour has a contrast of at least 4.5:1 on every background it is used on.
+export global Theme {
+    in property <bool> dark: true;
+
+    out property <color> background: dark ? #08090E : #F7F7FA;
+    out property <color> surface: dark ? #101119 : #FFFFFF;
+    out property <color> surface-2: dark ? #151620 : #F2F3F7;
+    out property <color> elevated: dark ? #1A1B27 : #FFFFFF;
+    out property <color> hover: dark ? #171826 : #F0F0F6;
+    out property <color> border: dark ? #292B38 : #DFE1E9;
+    out property <color> border-strong: dark ? #3A3D4E : #C2C5D2;
+    out property <color> track: dark ? #23252F : #E3E5EC;
+    out property <color> input: dark ? #08090E : #FFFFFF;
+
+    out property <color> text: dark ? #F4F5F8 : #14151C;
+    out property <color> text-2: dark ? #A8ACBA : #4E5364;
+    out property <color> text-3: dark ? #8E94A8 : #5E6478;
+
+    // The filled accent is darker than the accent for text, so that white is readable on it.
+    out property <color> accent: dark ? #7C4DEB : #6D3FE0;
+    out property <color> accent-hover: dark ? #8757F0 : #5C31C8;
+    out property <color> accent-text: dark ? #A78BFA : #6D3FE0;
+    out property <color> accent-wash: dark ? #1C1733 : #EFE9FE;
+    out property <color> accent-border: dark ? #4A3A80 : #C3ADF6;
+    out property <color> success: dark ? #45D6A0 : #0C6B4A;
+    out property <color> success-wash: dark ? #0F2620 : #E4F7EF;
+    out property <color> warning: dark ? #F1B85B : #7A4E00;
+    out property <color> warning-wash: dark ? #2A2113 : #FCF2DF;
+    out property <color> danger: dark ? #FF647C : #B81C38;
+    out property <color> danger-wash: dark ? #2C151C : #FCE8EC;
+    out property <color> on-danger: dark ? #1B0A0E : #FFFFFF;
+    out property <color> shadow: dark ? #000000A0 : #14151C30;
+    out property <color> scrim: dark ? #04050AB0 : #14151C66;
+
+    // For keys and other technical text. Set by Rust, because it may not be installed.
+    in property <string> mono: "Inter";
+    out property <length> control: 28px;
+    out property <length> input-height: 30px;
+}
+
+// Which layer takes keyboard input. Controls below an open dialog cannot be reached.
+// 0 is a page, 1 the settings, and 2 a dialog. Controls have a property `layer` for this.
+export global Layers {
+    in property <bool> settings;
+    in property <bool> dialog;
+    out property <int> top: root.dialog ? 2 : root.settings ? 1 : 0;
+}

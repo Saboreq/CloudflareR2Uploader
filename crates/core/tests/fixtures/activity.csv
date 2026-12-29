@@ -1,0 +1,12 @@
+Timestamp (UTC),Action,Result,Object,Destination,Bucket,Size (bytes),Duration (ms),Error code,Error message
+2026-08-04T13:15:04.1234567Z,Upload,Success,"assets/żółw ""Upload"".bin",,storage,5000000000,,SlowDown,"'=line, one"
+2026-08-04T13:16:04.1234567Z,Download,Failed,"assets/żółw ""Download"".bin",,storage,,420,SlowDown,"'=line, one"
+2026-08-04T13:17:04.1234567Z,Delete,Cancelled,"assets/żółw ""Delete"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:18:04.1234567Z,Rename,Skipped,"assets/żółw ""Rename"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:19:04.1234567Z,Move,Copied,"assets/żółw ""Move"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:20:04.1234567Z,Copy,Created,"assets/żółw ""Copy"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:21:04.1234567Z,NewFolder,Success,"assets/żółw ""NewFolder"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:22:04.1234567Z,PublicLink,Failed,"assets/żółw ""PublicLink"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:23:04.1234567Z,TemporaryLink,Cancelled,"assets/żółw ""TemporaryLink"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:24:04.1234567Z,Connection,Skipped,"assets/żółw ""Connection"".bin",,storage,,,SlowDown,"'=line, one"
+2026-08-04T13:25:04.1234567Z,Update,Copied,"assets/żółw ""Update"".bin",,storage,,,SlowDown,"'=line, one"

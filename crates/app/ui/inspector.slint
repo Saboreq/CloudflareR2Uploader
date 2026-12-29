@@ -1,0 +1,965 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, Clickable, Label, Hint, SectionLabel, FileName, Badge, TextField
+} from "controls.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+
+export enum FileKind { file, folder, image, video, audio, archive, binary, disk, signature }
+
+export struct FileRow {
+    // The name in two pieces; only the first is shortened.
+    stem: string,
+    tail: string,
+    key: string,
+    kind: FileKind,
+    type: string,
+    size: string,
+    modified: string,
+    selected: bool,
+}
+
+export struct MetaEntry {
+    label: string,
+    value: string,
+    mono: bool,
+    can-copy: bool,
+}
+
+export struct MetaGroup {
+    title: string,
+    entries: [MetaEntry],
+}
+
+export struct TypeCount {
+    name: string,
+    count: string,
+    size: string,
+}
+
+export enum PreviewState { none, loading, image, text, folder, error }
+
+export global FileIcons {
+    public pure function of(kind: FileKind) -> image {
+        return kind == FileKind.folder ? Icons.folder
+            : kind == FileKind.image ? Icons.file-image
+            : kind == FileKind.video ? Icons.file-video
+            : kind == FileKind.audio ? Icons.file-audio
+            : kind == FileKind.archive ? Icons.file-archive
+            : kind == FileKind.binary ? Icons.file-binary
+            : kind == FileKind.disk ? Icons.file-disk
+            : kind == FileKind.signature ? Icons.file-signature
+            : Icons.file;
+    }
+}
+
+export global Inspector {
+    // In logical pixels.
+    in-out property <float> width: 380;
+    in-out property <int> tab;
+    in property <int> selected;
+
+    in property <string> stem;
+    in property <string> tail;
+    in property <string> subtitle;
+    in property <string> badge;
+    in property <FileKind> kind;
+    in property <bool> is-folder;
+    in property <string> error;
+    in property <[MetaGroup]> groups;
+    in property <[MetaGroup]> metadata;
+    in property <string> public-url;
+
+    in property <string> total-size;
+    in property <string> total-count;
+    in property <[TypeCount]> types;
+    in property <[FileRow]> items;
+    in property <string> more-items;
+
+    in property <PreviewState> preview;
+    in property <string> preview-title;
+    in property <string> preview-text;
+    in property <image> image;
+    // The true size, which can be larger than the picture that is shown.
+    in property <float> image-width;
+    in property <float> image-height;
+    in property <bool> is-document;
+    // Counts from zero.
+    in property <int> page;
+    in property <int> pages;
+    in property <bool> page-loading;
+    in property <[string]> lines;
+    in property <int> text-columns;
+    in property <bool> truncated;
+    in property <string> note;
+    in property <bool> can-open;
+    // Zero fits the picture into the box.
+    in-out property <float> zoom;
+
+    callback set-tab(int);
+    callback set-width(float);
+    callback retry();
+    callback copy(string, string);
+    callback copy-metadata();
+    callback copy-preview-text();
+    callback open-preview();
+    callback turn-page(int);
+    pure callback next-zoom(float, bool) -> float;
+    // The picture in exactly this size if it is smaller, because the renderer does not smooth it.
+    pure callback image-at(image, float, float) -> image;
+}
+
+export component Notice inherits VerticalLayout {
+    in property <image> icon;
+    in property <color> color: Theme.text-3;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    callback clicked();
+
+    alignment: center;
+    padding: 16px;
+    spacing: 6px;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: 6px;
+
+        Icon {
+            source: root.icon;
+            size: 24px;
+            color: root.color;
+        }
+    }
+
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.text != "": Text {
+        text: root.text;
+        color: Theme.text-3;
+        font-size: 12px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.action != "": HorizontalLayout {
+        alignment: center;
+        padding-top: 6px;
+
+        Button {
+            text: root.action;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.text-2;
+    width: words.preferred-width + 14px;
+    height: 20px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.elevated;
+
+    words := Text {
+        text: root.text;
+        color: root.tone;
+        font-family: Theme.mono;
+        font-size: 11px;
+    }
+}
+
+component PreviewBox inherits Rectangle {
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Inspector.preview == PreviewState.error ? Theme.danger.with-alpha(0.6) : Theme.border;
+    background: Theme.background;
+
+    property <length> room-x: root.width - 22px;
+    property <length> room-y: root.height - 22px;
+    // A picture that fits is never made larger than it is.
+    property <float> fitting: Inspector.image-width <= 0 || Inspector.image-height <= 0 ? 1
+        : min(1, root.room-x / 1px / Inspector.image-width, root.room-y / 1px / Inspector.image-height);
+    out property <float> scale: Inspector.zoom > 0 ? Inspector.zoom : root.fitting;
+
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        clip: true;
+
+        if Inspector.preview == PreviewState.image: ScrollView {
+            width: 100%;
+            height: 100%;
+            mouse-drag-pan-enabled: true;
+            content-width: max(self.visible-width, picture.width + 20px);
+            content-height: max(self.visible-height, picture.height + 20px);
+            property <float> scale: root.scale;
+            // The middle of the picture stays in the middle of the box.
+            changed scale => {
+                self.content-x = (self.visible-width - self.content-width) / 2;
+                self.content-y = (self.visible-height - self.content-height) / 2;
+            }
+
+            picture := Image {
+                x: (parent.content-width - self.width) / 2;
+                y: (parent.content-height - self.height) / 2;
+                width: Inspector.image-width * root.scale * 1px;
+                height: Inspector.image-height * root.scale * 1px;
+                source: Inspector.image-at(Inspector.image, self.width / 1phx, self.height / 1phx);
+                image-fit: fill;
+                image-rendering: root.scale > 2 ? ImageRendering.pixelated : ImageRendering.smooth;
+                accessible-role: image;
+                accessible-label: Inspector.is-document ? "Page " + (Inspector.page + 1) : "Preview of the picture";
+            }
+        }
+
+        if Inspector.preview == PreviewState.text: ListView {
+            y: 7px;
+            width: 100%;
+            height: parent.height - 14px;
+            content-width: max(self.visible-width, Inspector.text-columns * 6.9px + 24px);
+
+            for line in Inspector.lines: Rectangle {
+                height: 17px;
+
+                Text {
+                    x: 10px;
+                    text: line;
+                    color: Theme.text-2;
+                    font-family: Theme.mono;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if Inspector.preview == PreviewState.none || Inspector.preview == PreviewState.folder
+            || Inspector.preview == PreviewState.loading || Inspector.preview == PreviewState.error: Notice {
+            width: 100%;
+            height: 100%;
+            icon: Inspector.preview == PreviewState.error ? Icons.alert
+                : Inspector.preview == PreviewState.folder ? Icons.folder
+                : Inspector.preview == PreviewState.loading ? Icons.clock : Icons.file;
+            color: Inspector.preview == PreviewState.error ? Theme.danger : Theme.text-3;
+            title: Inspector.preview-title;
+            text: Inspector.preview-text;
+            action: Inspector.preview == PreviewState.error ? "Try again" : "";
+            clicked => {
+                Inspector.retry();
+            }
+        }
+    }
+
+    if Inspector.preview == PreviewState.image && !Inspector.is-document: Chip {
+        x: 8px;
+        y: parent.height - self.height - 8px;
+        text: Inspector.image-width + " × " + Inspector.image-height + " · " + round(root.scale * 100) + "%";
+    }
+
+    if Inspector.preview == PreviewState.text && Inspector.truncated: Chip {
+        x: parent.width - self.width - 18px;
+        y: 8px;
+        text: "Only the first part";
+        tone: Theme.warning;
+    }
+}
+
+component PreviewControls inherits HorizontalLayout {
+    in property <float> scale;
+    height: Theme.control;
+    spacing: 6px;
+
+    if Inspector.preview == PreviewState.image: HorizontalLayout {
+        spacing: 6px;
+
+        IconButton {
+            icon: Icons.minus;
+            label: "Zoom out";
+            clicked => {
+                Inspector.zoom = Inspector.next-zoom(root.scale, false);
+            }
+        }
+
+        IconButton {
+            icon: Icons.plus;
+            label: "Zoom in";
+            clicked => {
+                Inspector.zoom = Inspector.next-zoom(root.scale, true);
+            }
+        }
+
+        IconButton {
+            icon: Icons.fit;
+            label: "Fit into the box";
+            active: Inspector.zoom == 0;
+            clicked => {
+                Inspector.zoom = 0;
+            }
+        }
+
+        Button {
+            text: "1:1";
+            tip: "Actual size";
+            clicked => {
+                Inspector.zoom = 1;
+            }
+        }
+    }
+
+    if Inspector.preview == PreviewState.image && Inspector.pages > 1: HorizontalLayout {
+        padding-left: 6px;
+        spacing: 6px;
+
+        IconButton {
+            icon: Icons.chevron-left;
+            label: "Previous page";
+            enabled: Inspector.page > 0 && !Inspector.page-loading;
+            clicked => {
+                Inspector.turn-page(-1);
+            }
+        }
+
+        Label {
+            text: (Inspector.page + 1) + " / " + Inspector.pages;
+            font-size: 12px;
+            color: Theme.text-2;
+            accessible-label: "Page " + (Inspector.page + 1) + " of " + Inspector.pages;
+        }
+
+        IconButton {
+            icon: Icons.chevron-right;
+            label: "Next page";
+            enabled: Inspector.page + 1 < Inspector.pages && !Inspector.page-loading;
+            clicked => {
+                Inspector.turn-page(1);
+            }
+        }
+    }
+
+    if Inspector.preview == PreviewState.text: Button {
+        text: "Copy text";
+        icon: Icons.copy;
+        clicked => {
+            Inspector.copy-preview-text();
+        }
+    }
+
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+
+    if Inspector.preview == PreviewState.image && Inspector.can-open: Button {
+        text: "Open";
+        icon: Icons.external-link;
+        tip: "Open a copy in your default program";
+        clicked => {
+            Inspector.open-preview();
+        }
+    }
+}
+
+component Group inherits VerticalLayout {
+    in property <MetaGroup> group;
+    spacing: 2px;
+
+    HorizontalLayout {
+        height: 20px;
+        spacing: 10px;
+
+        SectionLabel {
+            text: root.group.title;
+            horizontal-stretch: 0;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+    }
+
+    for entry in root.group.entries: HorizontalLayout {
+        min-height: 26px;
+        spacing: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+
+        Text {
+            width: 104px;
+            text: entry.label;
+            color: Theme.text-3;
+            font-size: 12px;
+            wrap: char-wrap;
+        }
+
+        Text {
+            text: entry.value;
+            color: Theme.text;
+            font-size: 12px;
+            font-family: entry.mono ? Theme.mono : "Inter";
+            wrap: entry.mono ? char-wrap : word-wrap;
+            horizontal-stretch: 1;
+            min-width: 40px;
+            accessible-role: text;
+            accessible-label: entry.label + ": " + entry.value;
+        }
+
+        if entry.can-copy: Rectangle {
+            width: 24px;
+
+            IconButton {
+                y: -5px;
+                icon: Icons.copy;
+                label: "Copy " + entry.label;
+                size: 24px;
+                framed: false;
+                clicked => {
+                    Inspector.copy(entry.label, entry.value);
+                }
+            }
+        }
+    }
+}
+
+component TabButton {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked <=> area.clicked;
+    horizontal-stretch: 0;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        label: root.text;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+
+        Text {
+            text: root.text;
+            color: root.active || area.hovered ? Theme.text : Theme.text-2;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.active ? Theme.accent-text : transparent;
+    }
+}
+
+component Scrolled inherits ScrollView {
+    in property <length> needed;
+    content-width: self.visible-width;
+    content-height: max(self.visible-height, root.needed);
+}
+
+component Overview inherits Scrolled {
+    needed: overview.preferred-height;
+
+    overview := VerticalLayout {
+        alignment: start;
+        padding: 14px;
+        spacing: 12px;
+
+        box := PreviewBox {
+            // Larger windows get a larger preview, but its height does not follow its contents.
+            height: max(190px, root.height * 0.45);
+        }
+
+        // Stays while the next preview is loading, so that the text below does not jump.
+        if Inspector.preview == PreviewState.image || Inspector.preview == PreviewState.text
+            || Inspector.preview == PreviewState.loading: PreviewControls {
+            scale: box.scale;
+        }
+
+        if Inspector.note != "": Hint {
+            text: Inspector.note;
+        }
+
+        if Inspector.error != "": Text {
+            text: Inspector.error;
+            color: Theme.danger;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+
+        for group in Inspector.groups: Group {
+            group: group;
+        }
+    }
+}
+
+component Metadata inherits Scrolled {
+    needed: metadata.preferred-height;
+
+    metadata := VerticalLayout {
+        alignment: start;
+        padding: 14px;
+        spacing: 14px;
+
+        if Inspector.metadata.length > 0: HorizontalLayout {
+            alignment: start;
+
+            Button {
+                text: "Copy all";
+                icon: Icons.copy;
+                clicked => {
+                    Inspector.copy-metadata();
+                }
+            }
+        }
+
+        for group in Inspector.metadata: Group {
+            group: group;
+        }
+
+        if Inspector.metadata.length == 0: Hint {
+            text: Inspector.error != "" ? Inspector.error
+                : Inspector.is-folder ? "Folders have no metadata."
+                : Inspector.preview == PreviewState.loading ? "Loading…"
+                : "This object has no metadata.";
+        }
+    }
+}
+
+component Sharing inherits Scrolled {
+    needed: sharing.preferred-height;
+
+    callback copy-url();
+    callback open-url();
+    callback temporary-link();
+
+    sharing := VerticalLayout {
+        alignment: start;
+        padding: 14px;
+        spacing: 10px;
+
+        if Inspector.is-folder: Hint {
+            text: "Folders have no links. Select an object to share it.";
+        }
+
+        if !Inspector.is-folder: SectionLabel {
+            text: "PUBLIC LINK";
+            height: 18px;
+        }
+
+        if !Inspector.is-folder && Inspector.public-url == "": Hint {
+            text: "This bucket has no public address in the settings, so there is no public link.";
+        }
+
+        if !Inspector.is-folder && Inspector.public-url != "": VerticalLayout {
+            spacing: 10px;
+
+            TextField {
+                text: Inspector.public-url;
+                label: "Public link";
+                read-only: true;
+                mono: true;
+            }
+
+            Hint {
+                text: "The link works if the bucket is public. This app does not change who can read it.";
+            }
+
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+
+                Button {
+                    text: "Copy link";
+                    icon: Icons.copy;
+                    clicked => {
+                        root.copy-url();
+                    }
+                }
+
+                Button {
+                    text: "Open in browser";
+                    icon: Icons.external-link;
+                    clicked => {
+                        root.open-url();
+                    }
+                }
+            }
+        }
+
+        if !Inspector.is-folder: VerticalLayout {
+            padding-top: 12px;
+            spacing: 10px;
+
+            SectionLabel {
+                text: "TEMPORARY LINK";
+                height: 18px;
+            }
+
+            Hint {
+                text: "Anyone who has a temporary link can download the object until it expires. The time can be changed in the settings.";
+            }
+
+            HorizontalLayout {
+                alignment: start;
+
+                Button {
+                    text: "Create temporary link";
+                    icon: Icons.clock;
+                    clicked => {
+                        root.temporary-link();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 62px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface-2;
+
+    VerticalLayout {
+        padding: 11px;
+        spacing: 5px;
+
+        SectionLabel {
+            text: root.label;
+        }
+
+        Label {
+            text: root.value;
+            font-size: 17px;
+            font-weight: 700;
+        }
+    }
+}
+
+component Several inherits Scrolled {
+    needed: several.preferred-height;
+
+    several := VerticalLayout {
+        alignment: start;
+        padding: 14px;
+        spacing: 18px;
+
+        HorizontalLayout {
+            spacing: 12px;
+
+            Tile {
+                label: "SIZE WITHOUT FOLDERS";
+                value: Inspector.total-size;
+            }
+
+            Tile {
+                label: "ITEMS";
+                value: Inspector.total-count;
+            }
+        }
+
+        VerticalLayout {
+            spacing: 4px;
+
+            SectionLabel {
+                text: "BY TYPE";
+                height: 20px;
+            }
+
+            for kind in Inspector.types: HorizontalLayout {
+                height: 24px;
+
+                Label {
+                    text: kind.name;
+                    font-size: 12px;
+                    color: Theme.text-2;
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                }
+
+                Label {
+                    text: kind.count;
+                    font-size: 12px;
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                }
+
+                Label {
+                    text: kind.size;
+                    font-size: 12px;
+                    horizontal-alignment: right;
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            SectionLabel {
+                text: "SELECTED";
+                height: 20px;
+            }
+
+            for item in Inspector.items: HorizontalLayout {
+                height: 26px;
+                spacing: 9px;
+
+                VerticalLayout {
+                    alignment: center;
+
+                    Icon {
+                        source: FileIcons.of(item.kind);
+                        size: 14px;
+                        color: Theme.text-3;
+                    }
+                }
+
+                FileName {
+                    stem: item.stem;
+                    tail: item.tail;
+                    size: 12px;
+                    horizontal-stretch: 0;
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Label {
+                    text: item.size;
+                    font-size: 12px;
+                    color: Theme.text-3;
+                    horizontal-stretch: 0;
+                }
+            }
+
+            if Inspector.more-items != "": Hint {
+                text: Inspector.more-items;
+            }
+        }
+    }
+}
+
+export component InspectorPanel inherits Rectangle {
+    callback close();
+    callback download();
+    callback copy-keys();
+    callback copy-url();
+    callback open-url();
+    callback temporary-link();
+    callback show-menu(length, length);
+
+    background: Theme.surface;
+    accessible-role: groupbox;
+    accessible-label: "Inspector";
+
+    if Inspector.selected == 0: Notice {
+        width: 100%;
+        height: 100%;
+        icon: Icons.inspector;
+        title: "Nothing selected";
+        text: "Select a file to see its preview and details.";
+    }
+
+    if Inspector.selected > 0: VerticalLayout {
+        HorizontalLayout {
+            height: 64px;
+            padding-left: 14px;
+            padding-right: 10px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: Theme.accent-border;
+                    background: Theme.accent-wash;
+
+                    Icon {
+                        source: Inspector.selected > 1 ? Icons.layers : FileIcons.of(Inspector.kind);
+                        color: Theme.accent-text;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    FileName {
+                        stem: Inspector.stem;
+                        tail: Inspector.tail;
+                        weight: 600;
+                        size: 14px;
+                        horizontal-stretch: 0;
+                    }
+
+                    if Inspector.badge != "": Badge {
+                        text: Inspector.badge;
+                        color: Theme.accent-text;
+                        wash: Theme.accent-wash;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+
+                Label {
+                    text: Inspector.subtitle;
+                    color: Theme.text-3;
+                    font-family: Theme.mono;
+                    font-size: 12px;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                IconButton {
+                    icon: Icons.close;
+                    label: "Close the inspector";
+                    framed: false;
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+        }
+
+        if Inspector.selected == 1: HorizontalLayout {
+            height: 34px;
+            padding-left: 4px;
+            alignment: start;
+
+            for name[index] in ["Overview", "Metadata", "Sharing"]: TabButton {
+                text: name;
+                active: Inspector.tab == index;
+                clicked => {
+                    Inspector.tab = index;
+                    Inspector.set-tab(index);
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if Inspector.selected == 1 && Inspector.tab == 0: Overview {
+                width: 100%;
+                height: 100%;
+            }
+
+            if Inspector.selected == 1 && Inspector.tab == 1: Metadata {
+                width: 100%;
+                height: 100%;
+            }
+
+            if Inspector.selected == 1 && Inspector.tab == 2: Sharing {
+                width: 100%;
+                height: 100%;
+                copy-url => {
+                    root.copy-url();
+                }
+                open-url => {
+                    root.open-url();
+                }
+                temporary-link => {
+                    root.temporary-link();
+                }
+            }
+
+            if Inspector.selected > 1: Several {
+                width: 100%;
+                height: 100%;
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        HorizontalLayout {
+            height: 54px;
+            padding: 12px;
+            spacing: 8px;
+
+            Button {
+                text: Inspector.selected > 1 ? "Download " + Inspector.selected : "Download";
+                icon: Icons.download;
+                kind: ButtonKind.primary;
+                control-height: Theme.input-height;
+                horizontal-stretch: 1;
+                clicked => {
+                    root.download();
+                }
+            }
+
+            Button {
+                text: Inspector.selected > 1 ? "Copy keys" : Inspector.public-url != "" ? "Copy link" : "Copy key";
+                icon: Inspector.selected == 1 && Inspector.public-url != "" ? Icons.link : Icons.copy;
+                control-height: Theme.input-height;
+                horizontal-stretch: 1;
+                clicked => {
+                    if Inspector.selected == 1 && Inspector.public-url != "" {
+                        root.copy-url();
+                    } else {
+                        root.copy-keys();
+                    }
+                }
+            }
+
+            more := IconButton {
+                icon: Icons.more;
+                label: "More actions";
+                size: Theme.input-height;
+                clicked => {
+                    root.show-menu(more.absolute-position.x, more.absolute-position.y);
+                }
+            }
+        }
+    }
+}

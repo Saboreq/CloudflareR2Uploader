@@ -3,9 +3,11 @@
 [![CI](https://github.com/Saboreq/CloudflareR2Uploader/actions/workflows/ci.yml/badge.svg)](https://github.com/Saboreq/CloudflareR2Uploader/actions/workflows/ci.yml)
 [![Releases](https://img.shields.io/github/v/release/Saboreq/CloudflareR2Uploader)](https://github.com/Saboreq/CloudflareR2Uploader/releases)
 
-Cloudflare R2 Uploader is a Windows desktop client for uploading, browsing, previewing, downloading, and managing objects through Cloudflare R2's S3-compatible API. It keeps credentials protected with Windows DPAPI and supports resumable multipart uploads without a Worker, mounted drive, or background service.
+Cloudflare R2 Uploader is a Windows desktop client for uploading, browsing, previewing, downloading, and managing objects through Cloudflare R2's S3-compatible API. It keeps credentials protected with Windows DPAPI and supports resumable multipart uploads without a Worker, mounted drive, or background service. It is one program written in Rust; nothing else has to be installed.
 
 ![Cloudflare R2 Uploader main window](docs/images/cloudflare-r2-uploader.png)
+
+[![Made with Slint](docs/images/made-with-slint.png)](https://slint.dev)
 
 ## Highlights
 
@@ -19,14 +21,25 @@ Cloudflare R2 Uploader is a Windows desktop client for uploading, browsing, prev
 
 ## Supported Windows and requirements
 
-- Windows 10 or Windows 11.
-- Microsoft .NET 10 Desktop Runtime (x64). The installer checks this prerequisite before changing the installation.
+- Windows 10 or Windows 11, 64-bit.
 - A Cloudflare account, R2 bucket, and bucket-scoped R2 S3 credentials.
-- Microsoft Edge WebView2 Evergreen Runtime for PDF/rich WebView2 previews. WebView2 is optional for uploads, browsing, text/image previews, and Properties; the application remains usable when the runtime is absent.
+
+Version 2 needs neither .NET nor WebView2 nor the Visual C++ package.
 
 ## Install
 
 Download `CloudflareR2Uploader-v<VERSION>-Setup.exe` from [GitHub Releases](https://github.com/Saboreq/CloudflareR2Uploader/releases) and run it. The Inno Setup wizard installs the application for the current Windows account under `%LocalAppData%\Programs\CloudflareR2Uploader`, creates a desktop shortcut by default, adds Start menu and Windows Apps uninstall entries, handles in-use application files during upgrades, and can open the app when finished.
+
+### Upgrading from version 1
+
+Run the new setup, or accept the update in the app. Settings, credentials, history and unfinished uploads are kept, because version 2 uses the same files. The setup replaces the program and removes the .NET files that version 1 left in the install folder. What is new:
+
+- The upload page gives the queue all the space, and the whole page accepts files.
+- PDF files are shown page by page. Text in them cannot be selected; **Open** shows the file in your PDF program.
+- Before deleting, the app counts the objects inside folders first and then asks with the real number and size.
+- The notification settings and "Continue the queue while minimised" now do what they say.
+
+To go back, run the setup of version 1 over version 2. It uses the same folder and the same data, and it needs the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0). Version 1 then offers the update to version 2 again.
 
 Administrator rights are not required. Application settings, protected credentials, logs, caches, and resumable state remain outside the install directory, so upgrading or uninstalling binaries does not overwrite user data.
 
@@ -42,7 +55,7 @@ In Settings, add a bucket profile, enter its account, bucket, and credentials, o
 
 ## Uploads and multipart resume
 
-Drop files or folders onto Upload, or use **Browse files** and **Browse folder**. Choose a destination prefix, folder-structure behavior, and overwrite policy. Smaller files stream through one PUT; larger files use bounded parallel multipart requests. Confirmed part ETags are stored under local upload state so compatible uploads can resume after cancellation or restart.
+Drop files or folders anywhere on the Upload page, or choose them with the buttons. Choose a destination prefix, folder-structure behavior, and overwrite policy. Smaller files stream through one PUT; larger files use bounded parallel multipart requests. Confirmed part ETags are stored under local upload state so compatible uploads can resume after cancellation or restart.
 
 Pause stops scheduling new work while in-flight parts finish. Cancellation can keep resumable parts or abort them. R2 folders are key prefixes, not real directories.
 
@@ -52,13 +65,13 @@ Open **Files** to list up to 250 rows per server page. Previous/Next use R2 cont
 
 Use Ctrl/Shift selection or Ctrl+A. Right-click follows Explorer selection conventions. The filter searches only the loaded page by name, key/prefix, type, and extension; it does not issue a request per keystroke. Column headers sort the loaded page on typed name, type, size, or modified values, always keeping folders first. Sort and details layout persist, while filter text does not.
 
-Useful shortcuts include Delete, Ctrl+C for keys, Ctrl+Shift+C for public URLs, Ctrl+D to download, Ctrl+F to filter, Escape to clear the filter/selection, Enter to open one folder, F5 to refresh, and Backspace for the parent prefix.
+Useful shortcuts include Delete, Ctrl+C for keys, Ctrl+Shift+C for public URLs, Ctrl+D to download, Ctrl+F to filter, Escape to clear the filter/selection, Enter to open one folder, F5 to refresh, and Backspace for the parent prefix. In the whole window, Alt+U, Alt+B, and Alt+A open the Upload, Files, and Activity pages, Alt+O adds files, Alt+D adds a folder, Alt+P starts the uploads, and Ctrl+comma opens the settings.
 
 ## Bulk downloads and deletion
 
 Bulk and folder downloads recursively enumerate selected prefixes before confirmation, follow every continuation token, deduplicate overlaps, calculate known totals, and map keys to safe Windows paths. Downloads use three workers, stream to `.r2partial`, verify known lengths, then rename into place. Conflicts can be overwritten, skipped, or deterministically renamed while preserving extensions.
 
-Bulk deletion performs the same recursive preflight and reports the visible row count separately from the unique R2 objects affected. Delete is permanent; there is no Trash. Folder rename/move and other prefix operations can copy many objects before deleting originals.
+Bulk deletion performs the same recursive preflight and then asks with the real number and size of the objects. Delete is permanent; there is no Trash. Folder rename/move and other prefix operations can copy many objects before deleting originals.
 
 ## Public and temporary URLs
 
@@ -68,9 +81,9 @@ Temporary download links are HTTPS SigV4 GET bearer tokens generated locally for
 
 ## Preview and Properties
 
-The details area has Preview and Properties tabs and can be hidden. Selection changes are debounced and stale async results are rejected.
+The details area shows the preview, the properties and the sharing options, and can be hidden. Selection changes are debounced and stale async results are rejected.
 
-Text, JSON, XML, CSV, Markdown, source/config/log files, common images, and PDF are supported within bounded limits. JSON is pretty-printed; XML disables DTD and external entities. HTML and SVG are shown as source and never executed. Preview data downloads through the authenticated SDK to a randomized session directory; WebView2 never navigates to signed or public R2 URLs and blocks remote navigation/popups. Very large objects are not previewed.
+Text, JSON, XML, CSV, Markdown, source/config/log files, common images, and PDF are supported within bounded limits. JSON is pretty-printed; XML disables DTD and external entities. HTML and SVG are shown as source and never executed. Previews are downloaded with your credentials to a temporary session folder. Windows itself draws PDF pages; no browser is involved. Very large objects are not previewed.
 
 Properties shows standard object headers, ETag, timestamps, endpoint/profile context, sorted custom metadata, optional extracted image metadata, and link actions. Folder properties deliberately avoid inventing size, modified time, or object counts.
 
@@ -101,49 +114,48 @@ Runtime data stays under `%LocalAppData%\CloudflareR2Uploader\`:
 - `UploadState\`: resumable multipart state without credentials.
 - `Logs\`: sanitized diagnostics.
 - `PreviewCache\`: bounded temporary object copies, cleaned best-effort on exit/startup.
-- `WebView2\`: dedicated browser user data.
+- `WebView2\`: left over from version 1 and no longer used. You can delete it.
 - `Updates\`: verified setup downloads, pruned automatically.
 
 Preview cache content can contain private object data. Protect the Windows account and disk accordingly. Credentials, authorization headers, signed URL query strings, and preview contents are excluded from normal logs and release packages.
 
 ## Build, test, and package locally
 
-Install the .NET 10 SDK with Windows desktop targeting. Use Visual Studio 2026 (18.0+) with the .NET desktop development workload, or the .NET 10 CLI with an editor such as VS Code. The release/package path additionally requires PowerShell 7+ and the official Inno Setup 6.7.1 installation. `CloudflareR2Uploader.sln` is the only supported solution and all projects are SDK-style. If Inno Setup was installed in a custom directory, pass its registered compiler with `-InnoSetupCompiler <path-to-ISCC.exe>`; the path must match the official 6.7.1 uninstall registration and is validated before build or package child processes start.
-
-Run the build and tests directly with:
+You need Windows, the [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, and [Rust](https://rustup.rs). `rust-toolchain.toml` names the exact Rust version, and `rustup` installs it by itself. Building the setup program also needs PowerShell 7+ and the official Inno Setup 6.7.1.
 
 ```powershell
-dotnet restore .\CloudflareR2Uploader.sln
-dotnet build .\CloudflareR2Uploader.sln -c Debug --no-restore
-dotnet test .\CloudflareR2Uploader.sln -c Debug --no-build
+cargo run -p uploader-app
+cargo test --workspace
 ```
 
-The supported repository layout is:
+| Folder | Contents |
+| --- | --- |
+| `crates/core` | Settings, credentials, history, file names, update manifests. No window, no network. |
+| `crates/r2` | Everything that talks to R2: uploads, downloads, browsing, links, previews. |
+| `crates/platform` | The Windows parts: DPAPI, file dialogs, file drop, startup, single instance, updates. |
+| `crates/app` | The interface, made with [Slint](https://slint.dev), and the program itself. |
+| `crates/update-signer` | The command-line tool that signs and checks update manifests. |
+| `crates/fake-r2` | A small R2 server for tests. Never part of a release. |
+| `build`, `installer`, `deploy` | Release build, setup program, and publishing of updates. |
+| `tests` | Tests of the release scripts and rules. |
 
-- `src/CloudflareR2Uploader.Core`: models, persistence, formatters, and application contracts.
-- `src/CloudflareR2Uploader.Infrastructure.R2`: Cloudflare R2/S3 operations and transfer services.
-- `src/CloudflareR2Uploader.Platform.Windows`: DPAPI, startup, single-instance, theme, and update integration.
-- `src/CloudflareR2Uploader.Wpf`: the only desktop frontend.
-- `tools/CloudflareR2Uploader.UpdateSigner`: the shared signed-manifest publisher/verifier CLI.
-- `tests/`: the five .NET 10 MSTest projects plus the PowerShell 7 release-security harness.
-
-Run the complete restore, Release build, MSTest suite, framework-dependent x64 WPF publish, payload validation, and single-EXE installer build through `build/Build-Release.ps1`:
+This command runs the tests, builds the program, checks it, and writes `dist\CloudflareR2Uploader-v<VERSION>-Setup.exe`:
 
 ```powershell
-.\build\Build-Release.ps1 -Version 1.2.3
+.\build\Build-Release.ps1
 ```
 
-Options include `-SkipTests`, `-Configuration Debug|Release`, `-OutputDirectory <path>`, `-KeepStaging`, `-UpdateBaseUrl <https-url>`, `-UpdateManifestPublicKey <base64-spki>`, `-UpdatePrefix <path>`, and `-InnoSetupCompiler <path>`. The update URL and public key must be supplied together. Test results are written as TRX under `TestResults`. The only release file is the Inno installer `CloudflareR2Uploader-v<VERSION>-Setup.exe`.
+The version is the one in `Cargo.toml`. Options are `-SkipTests`, `-Version <version>` (has to match `Cargo.toml`), `-OutputDirectory <path>`, `-KeepStaging`, `-UpdateBaseUrl <https-url>`, `-UpdateManifestPublicKey <base64-spki>`, `-UpdatePrefix <path>`, and `-InnoSetupCompiler <path-to-ISCC.exe>`. The path has to be that of a registered official Inno Setup 6.7.1.
 
-For an update-enabled production build, use the same public base URL and prefix that will be published to R2:
+For a build that looks for updates, give the address and the public key together:
 
 ```powershell
-.\build\Build-Release.ps1 -Version 1.2.3 -UpdateBaseUrl https://downloads.example.com -UpdateManifestPublicKey <base64-spki>
+.\build\Build-Release.ps1 -UpdateBaseUrl https://downloads.example.com -UpdateManifestPublicKey <base64-spki>
 ```
 
 ## GitHub automation and publishing
 
-`.github/workflows/ci.yml` runs the complete Windows build/test/package path and the PowerShell release-security harness for main pushes, pull requests, and manual runs without R2 credentials. `.github/workflows/release.yml` validates tags, requires the paired `UPDATE_BASE_URL` and `UPDATE_MANIFEST_PUBLIC_KEY` repository variables, runs the same gates, preserves prerelease informational versions, and creates a GitHub Release using only the repository-provided token.
+`.github/workflows/ci.yml` runs for `main`, pull requests, and by hand. It checks licences and known flaws of the dependencies, runs all tests, and builds the setup program, without R2 credentials. `.github/workflows/rust.yml` starts the finished program and uses it against the small test server. `.github/workflows/release.yml` runs for a version tag, requires the repository variables `UPDATE_BASE_URL` and `UPDATE_MANIFEST_PUBLIC_KEY`, and creates a GitHub Release with the token GitHub provides. A version with a hyphen, such as `2.0.0-rc.1`, becomes a prerelease.
 
 Publish a reviewed release with:
 
@@ -157,7 +169,6 @@ See [docs/RELEASING.md](docs/RELEASING.md) for release verification and failure 
 ## Troubleshooting and known limits
 
 - **Not configured:** add and test a bucket profile with complete R2 S3 credentials.
-- **PDF preview unavailable:** install WebView2 Evergreen Runtime; other app features continue working.
 - **Access denied:** add Object Read and/or Object Write permission required by the attempted operation.
 - **Startup path stale:** open Settings and save with Start with Windows enabled.
 - **Updates not configured:** build with both `-UpdateBaseUrl` and `-UpdateManifestPublicKey`, or use the Cloudflare publisher script so setup embeds the authenticated update source.
@@ -166,6 +177,6 @@ See [docs/RELEASING.md](docs/RELEASING.md) for release verification and failure 
 
 ## Contributing, security, components, and license
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing the application. Report vulnerabilities as described in [SECURITY.md](SECURITY.md). Direct dependencies and licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing the application. Report vulnerabilities as described in [SECURITY.md](SECURITY.md). The interface is made with [Slint](https://slint.dev). All components and their licences are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 Cloudflare R2 Uploader is licensed under the [MIT License](LICENSE), copyright (c) 2026 Saboreq. Third-party components retain their own licenses.

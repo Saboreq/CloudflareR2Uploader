@@ -1,0 +1,37 @@
+# Checked in CI with `cargo deny --locked check`. Only the program for Windows is shipped, so only
+# its dependencies count.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+yanked = "deny"
+unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is no longer maintained, but has no known flaw. Slint 1.19 uses it too, so it stays until Slint replaces it." },
+]
+
+[licenses]
+# Permissive licences that allow a closed or an MIT program. Read a new one before adding it here.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    # Slint. This licence asks for the badge in the README or the About page; the project has both.
+    "LicenseRef-Slint-Royalty-free-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+unused-allowed-license = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

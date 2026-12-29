@@ -1,0 +1,589 @@
+import { Theme, Layers } from "theme.slint";
+import { Icons } from "icons.slint";
+import {
+    Icon, IconButton, Button, ButtonKind, TextField, ComboBox, Label, SectionLabel, Badge, CountPill,
+    Clickable
+} from "controls.slint";
+import { ListView } from "std-widgets.slint";
+
+export enum ActivityKind {
+    upload, download, delete, rename, move, copy, new-folder, public-link, temporary-link, connection, other
+}
+
+export enum ActivityTone { good, bad, neutral }
+
+export struct ActivityRow {
+    // A row that starts a day has only `text`, the day, and `object`, what happened on it.
+    is-day: bool,
+    id: string,
+    kind: ActivityKind,
+    text: string,
+    object: string,
+    bucket: string,
+    size: string,
+    duration: string,
+    time: string,
+    outcome: string,
+    tone: ActivityTone,
+}
+
+export struct ActivityField {
+    label: string,
+    text: string,
+    mono: bool,
+    is-error: bool,
+}
+
+export global Activity {
+    in property <[ActivityRow]> rows;
+    in property <bool> loading;
+    in property <bool> has-history;
+    in property <string> problem;
+    in property <int> filter;
+    in property <int> range;
+    in-out property <string> search;
+    in property <int> errors;
+
+    in property <string> events;
+    in property <string> succeeded;
+    in property <string> failed;
+    in property <string> transferred;
+    in property <string> retention;
+
+    // The entry whose details are shown, or nothing.
+    in property <string> selected;
+    // Its row, or -1.
+    in property <int> selected-row: -1;
+    in property <string> details-title;
+    in property <[ActivityField]> details;
+
+    callback set-filter(int);
+    callback set-range(int);
+    callback search-edited(string);
+    callback select(string);
+    // Selects the entry this many rows below.
+    callback move(int);
+    callback copy-details();
+    callback export();
+    callback clear();
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <int> errors;
+    callback clicked <=> area.clicked;
+
+    height: 26px;
+    horizontal-stretch: 0;
+    border-radius: 13px;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-text : area.hovered ? Theme.border-strong : Theme.border;
+    background: root.active ? Theme.accent-wash : area.hovered ? Theme.hover : Theme.surface-2;
+    accessible-role: radio-button;
+    accessible-label: root.text + (root.errors > 0 ? ", " + root.errors : "");
+    accessible-checked: root.active;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+
+        Text {
+            text: root.text;
+            color: root.active || area.hovered ? Theme.text : Theme.text-2;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+
+        if root.errors > 0: Text {
+            text: root.errors;
+            color: Theme.danger;
+            font-size: 12px;
+            font-weight: 700;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+
+    area := Clickable {
+        width: 100%;
+        height: 100%;
+        label: root.text;
+        radius: 13px;
+    }
+}
+
+component Cell inherits Text {
+    color: Theme.text-2;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+    horizontal-stretch: 0;
+    accessible-role: none;
+}
+
+component Columns inherits Rectangle {
+    height: 30px;
+    background: Theme.surface-2;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
+        spacing: 12px;
+
+        Cell { text: "Action"; width: 150px; }
+
+        Cell { text: "Object"; horizontal-stretch: 1; }
+
+        Cell { text: "Bucket"; width: 110px; }
+
+        Cell { text: "Size"; width: 70px; horizontal-alignment: right; }
+
+        Cell { text: "Duration"; width: 62px; horizontal-alignment: right; }
+
+        Cell { text: "Time"; width: 64px; horizontal-alignment: right; }
+
+        Cell { text: "Result"; width: 82px; horizontal-alignment: right; }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component DayRow inherits Rectangle {
+    in property <ActivityRow> entry;
+    background: Theme.surface;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
+        spacing: 12px;
+        alignment: start;
+
+        SectionLabel {
+            text: root.entry.text;
+        }
+
+        Text {
+            text: root.entry.object;
+            color: Theme.text-3;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component EntryRow inherits Rectangle {
+    in property <ActivityRow> entry;
+    property <bool> is-bad: root.entry.tone == ActivityTone.bad;
+    property <color> tone: root.is-bad ? Theme.danger
+        : root.entry.kind == ActivityKind.upload ? Theme.accent-text : Theme.text-2;
+
+    background: root.entry.id == Activity.selected ? Theme.accent-wash
+        : root.is-bad ? Theme.danger-wash
+        : touch.has-hover ? Theme.hover : transparent;
+
+    callback clicked <=> touch.clicked;
+
+    touch := TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            width: 150px;
+            spacing: 10px;
+
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 4px;
+                    background: root.is-bad ? Theme.danger.with-alpha(0.14)
+                        : root.entry.kind == ActivityKind.upload ? Theme.accent-wash : Theme.surface-2;
+
+                    Icon {
+                        size: 13px;
+                        color: root.tone;
+                        source: root.entry.kind == ActivityKind.upload ? Icons.arrow-up
+                            : root.entry.kind == ActivityKind.download ? Icons.arrow-down
+                            : root.entry.kind == ActivityKind.delete ? Icons.trash
+                            : root.entry.kind == ActivityKind.rename ? Icons.pencil
+                            : root.entry.kind == ActivityKind.move ? Icons.move
+                            : root.entry.kind == ActivityKind.copy ? Icons.copy
+                            : root.entry.kind == ActivityKind.new-folder ? Icons.new-folder
+                            : root.entry.kind == ActivityKind.public-link ? Icons.link
+                            : root.entry.kind == ActivityKind.temporary-link ? Icons.clock
+                            : root.entry.kind == ActivityKind.connection ? Icons.alert
+                            : Icons.info;
+                    }
+                }
+            }
+
+            Label {
+                text: root.entry.text;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+        }
+
+        Cell {
+            text: root.entry.object;
+            color: root.is-bad ? Theme.danger : Theme.text;
+            font-family: Theme.mono;
+            horizontal-stretch: 1;
+        }
+
+        Cell { text: root.entry.bucket; width: 110px; }
+
+        Cell { text: root.entry.size; width: 70px; horizontal-alignment: right; }
+
+        Cell { text: root.entry.duration; width: 62px; horizontal-alignment: right; }
+
+        Cell { text: root.entry.time; width: 64px; horizontal-alignment: right; color: Theme.text; }
+
+        HorizontalLayout {
+            width: 82px;
+            alignment: end;
+
+            VerticalLayout {
+                alignment: center;
+
+                Badge {
+                    text: root.entry.outcome;
+                    color: root.is-bad ? Theme.danger
+                        : root.entry.tone == ActivityTone.good ? Theme.success : Theme.text-2;
+                    wash: root.is-bad ? Theme.danger-wash
+                        : root.entry.tone == ActivityTone.good ? Theme.success-wash : Theme.surface-2;
+                }
+            }
+        }
+    }
+}
+
+component Details inherits Rectangle {
+    background: Theme.surface;
+
+    Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 28px;
+            spacing: 8px;
+
+            Label {
+                text: Activity.details-title;
+                font-weight: 600;
+                horizontal-stretch: 1;
+            }
+
+            Button {
+                text: "Copy details";
+                icon: Icons.copy;
+                clicked => {
+                    Activity.copy-details();
+                }
+            }
+
+            IconButton {
+                icon: Icons.close;
+                label: "Close the details";
+                framed: false;
+                clicked => {
+                    Activity.select("");
+                }
+            }
+        }
+
+        for field in Activity.details: HorizontalLayout {
+            spacing: 12px;
+
+            Text {
+                width: 90px;
+                text: field.label;
+                color: Theme.text-3;
+                font-size: 12px;
+            }
+
+            Text {
+                text: field.text;
+                color: field.is-error ? Theme.danger : Theme.text;
+                font-size: 12px;
+                font-family: field.mono ? Theme.mono : "Inter";
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+component EmptyState inherits VerticalLayout {
+    alignment: center;
+    spacing: 8px;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: 6px;
+
+        Icon {
+            source: Activity.problem != "" ? Icons.alert : Icons.clock;
+            size: 30px;
+            color: Theme.text-3;
+        }
+    }
+
+    Text {
+        text: Activity.problem != "" ? "The history could not be read"
+            : Activity.has-history ? "Nothing matches" : "No activity yet";
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+
+    Text {
+        text: Activity.problem != "" ? Activity.problem
+            : Activity.has-history ? "Choose a longer time, another filter or another search."
+            : "Uploads, downloads and changes appear here as they happen.";
+        color: Theme.text-3;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+}
+
+export component ActivityPage inherits Rectangle {
+    background: Theme.background;
+    property <length> line-height: 32px;
+
+    function move(step: int) {
+        Activity.move(step);
+        root.reveal();
+    }
+
+    // Keeps the selected row in view.
+    function reveal() {
+        if Activity.selected-row >= 0 {
+            entries.content-y = max(entries.content-y, -Activity.selected-row * root.line-height);
+            entries.content-y = min(entries.content-y, entries.visible-height - (Activity.selected-row + 1) * root.line-height);
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 9px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 6px;
+
+            for text[index] in ["All", "Uploads", "Downloads", "Changes", "Errors"]: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+
+                Chip {
+                    text: text;
+                    active: Activity.filter == index;
+                    errors: index == 4 ? Activity.errors : 0;
+                    clicked => {
+                        Activity.set-filter(index);
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 4px;
+            }
+
+            ComboBox {
+                width: 120px;
+                label: "Date range";
+                model: ["Today", "Last 7 days", "Last 30 days", "All time"];
+                current: Activity.range;
+                selected(index) => {
+                    Activity.set-range(index);
+                }
+            }
+
+            TextField {
+                min-width: 100px;
+                max-width: 230px;
+                preferred-width: 230px;
+                label: "Search the activity history";
+                placeholder: "Search activity";
+                icon: Icons.search;
+                text <=> Activity.search;
+                edited(text) => {
+                    Activity.search-edited(text);
+                }
+                cancelled => {
+                    Activity.search = "";
+                    Activity.search-edited("");
+                }
+            }
+
+            if Activity.rows.length > 0: Button {
+                text: "Export CSV";
+                icon: Icons.download;
+                tip: "Save the entries shown here. Secrets and signed links are never included.";
+                control-height: Theme.input-height;
+                clicked => {
+                    Activity.export();
+                }
+            }
+
+            if Activity.has-history: Button {
+                text: "Clear history";
+                control-height: Theme.input-height;
+                clicked => {
+                    Activity.clear();
+                }
+            }
+        }
+
+        Columns { }
+
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 100px;
+
+            if Activity.rows.length == 0 && !Activity.loading: EmptyState {
+                width: 100%;
+                height: 100%;
+            }
+
+            keys := FocusScope {
+                enabled: Layers.top == 0 && Activity.rows.length > 0;
+                accessible-role: list;
+                accessible-label: "Activity history";
+
+                // The details take a part of the list away.
+                changed height => {
+                    root.reveal();
+                }
+
+                key-pressed(event) => {
+                    if event.text == Key.Escape && Activity.selected != "" {
+                        Activity.select("");
+                        return accept;
+                    }
+                    if event.text == Key.DownArrow {
+                        root.move(1);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow {
+                        root.move(-1);
+                        return accept;
+                    }
+                    if event.text == Key.PageDown {
+                        entries.content-y = max(min(0px, entries.visible-height - entries.content-height), entries.content-y - entries.visible-height);
+                        return accept;
+                    }
+                    if event.text == Key.PageUp {
+                        entries.content-y = min(0px, entries.content-y + entries.visible-height);
+                        return accept;
+                    }
+                    reject
+                }
+
+                entries := ListView {
+                    for entry in Activity.rows: Rectangle {
+                        // Every row has the same height, so that the list knows its length exactly.
+                        height: root.line-height;
+                        accessible-role: list-item;
+                        accessible-label: entry.is-day ? entry.text + ", " + entry.object
+                            : entry.text + " " + entry.object + ", " + entry.outcome + ", " + entry.time;
+                        accessible-item-selected: !entry.is-day && entry.id == Activity.selected;
+                        accessible-action-default => {
+                            if Layers.top == 0 && !entry.is-day {
+                                Activity.select(entry.id);
+                            }
+                        }
+
+                        if entry.is-day: DayRow {
+                            width: 100%;
+                            height: 100%;
+                            entry: entry;
+                        }
+
+                        if !entry.is-day: EntryRow {
+                            width: 100%;
+                            height: 100%;
+                            entry: entry;
+                            clicked => {
+                                keys.focus();
+                                Activity.select(entry.id);
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            height: 1px;
+                            background: Theme.border.with-alpha(0.5);
+                        }
+                    }
+                }
+
+                if keys.has-focus: Rectangle {
+                    border-width: 2px;
+                    border-color: Theme.accent-text;
+                }
+            }
+        }
+
+        if Activity.selected != "" && Activity.details.length > 0: Details { }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+
+        Rectangle {
+            height: 32px;
+            background: Theme.surface;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+
+                Cell { text: Activity.events; color: Theme.text; font-weight: 500; }
+
+                Cell { text: Activity.succeeded; }
+
+                if Activity.failed != "": Cell { text: Activity.failed; color: Theme.danger; font-weight: 500; }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Cell { text: Activity.transferred; }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+
+                Cell { text: Activity.retention; color: Theme.text-3; }
+            }
+        }
+    }
+}

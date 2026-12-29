@@ -7,8 +7,7 @@ Add-Type -AssemblyName System.Drawing
 
 $repositoryRoot = [System.IO.Path]::GetFullPath(
     (Join-Path -Path $PSScriptRoot -ChildPath '..'))
-$outputPath = Join-Path -Path $repositoryRoot -ChildPath 'src\CloudflareR2Uploader\Resources\app.ico'
-$wpfOutputPath = Join-Path -Path $repositoryRoot -ChildPath 'src\CloudflareR2Uploader.Wpf\Resources\app.ico'
+$outputPath = Join-Path -Path $repositoryRoot -ChildPath 'installer\app.ico'
 
 function New-RoundedRectanglePath {
     param(
@@ -147,10 +146,4 @@ finally {
     $file.Dispose()
 }
 
-$wpfOutputDirectory = Split-Path -Path $wpfOutputPath -Parent
-if (-not (Test-Path -LiteralPath $wpfOutputDirectory -PathType Container)) {
-    New-Item -ItemType Directory -Path $wpfOutputDirectory | Out-Null
-}
-Copy-Item -LiteralPath $outputPath -Destination $wpfOutputPath -Force
-
-Write-Host "Generated Saboreq brand icons: $outputPath and $wpfOutputPath"
+Write-Host "Generated brand icon: $outputPath"

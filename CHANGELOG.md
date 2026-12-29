@@ -2,7 +2,32 @@
 
 This project follows the structure of Keep a Changelog and uses Semantic Versioning for release tags.
 
-## Unreleased
+## 2.0.0
+
+The app is rewritten in Rust with Slint. It upgrades version 1 in place and keeps all data.
+
+### Added
+
+- The upload queue uses all the space on its page, the whole page accepts files, and the options for the destination are out of the way until needed.
+- Notifications about finished uploads, failed uploads and connection problems. The settings for them existed, but did nothing.
+- A check of licences and known flaws of all dependencies in CI, and the full licence texts in the installer.
+
+### Changed
+
+- .NET, WebView2 and the Visual C++ package are no longer needed. The setup removes the .NET files of version 1.
+- PDF previews are shown page by page. Text in them, and in previews of text files, can no longer be selected; a button copies all text of a text file.
+- Deleting counts the objects inside folders first, and then asks with the real number and size.
+- "Continue the queue while minimised" now does what it says.
+- The installed folder no longer contains the README.
+- The .NET source code of version 1 is removed. It stays available in the tag `v1.1.0`.
+- The version in `Cargo.toml` is the only one. A release tag has to match it.
+
+### Security
+
+- Update manifests are signed and checked with a Rust tool that has the same commands and file format.
+- In the release workflow, only the step that creates the GitHub Release receives the token that can write to the repository.
+
+## 1.1.0 and earlier
 
 ### Added
 
