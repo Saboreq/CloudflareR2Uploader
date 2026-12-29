@@ -98,6 +98,29 @@ function Assert-Version2([string]$Situation) {
     Assert ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $ExpectedVersion) "$Situation`: Windows lists this version"
 }
 
+# Not MainWindowHandle: the window library has another window without a title, which Windows calls visible.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TestWindow {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, string title);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    public static bool IsOpen(string title, int process) {
+        IntPtr window = IntPtr.Zero;
+        while ((window = FindWindowExW(IntPtr.Zero, window, null, title)) != IntPtr.Zero) {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process && IsWindowVisible(window)) return true;
+        }
+        return false;
+    }
+}
+'@
+
 function Uninstall {
     $command = (Get-ItemProperty $uninstallKey).UninstallString.Trim('"')
     $process = Start-Process -FilePath $command -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
@@ -173,8 +196,7 @@ Wait-Until { @(Get-RunningApp).Count -eq 1 } 'an update starts the app again'
 $app = @(Get-RunningApp)[0]
 $commandLine = (Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)").CommandLine
 Assert ($commandLine -match '--show\s*$') "it was started with --show: $commandLine"
-Wait-Until { $app.Refresh(); $app.MainWindowHandle -ne 0 } 'its window is open'
-Assert ($app.MainWindowTitle -like "Cloudflare R2 Uploader*") "its title is $($app.MainWindowTitle)"
+Wait-Until { [TestWindow]::IsOpen("Cloudflare R2 Uploader $ExpectedVersion", $app.Id) } 'its window is open'
 
 # A setup that a person starts closes the running version 2, also from the tray.
 Install $Setup

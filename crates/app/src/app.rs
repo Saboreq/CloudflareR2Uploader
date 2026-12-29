@@ -4,9 +4,11 @@
 use std::{
     cell::{Cell, RefCell},
     fs,
-    future::Future,
+    future::{Future, poll_fn},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::{Rc, Weak},
     sync::Arc,
+    task::Poll,
     time::Duration,
 };
 
@@ -32,11 +34,43 @@ thread_local! {
     static APP: RefCell<Weak<App>> = const { RefCell::new(Weak::new()) };
 }
 
+const WENT_WRONG: &str = "Something went wrong and the action could not be completed. The log has more \
+    about it.";
+
+#[cfg(feature = "test-build")]
+thread_local! {
+    /// The panics that did not end the app. The self test must know about each of them.
+    pub static PANICS: Cell<usize> = const { Cell::new(0) };
+}
+
 /// Runs `action` on the thread of the user interface. Does nothing if the app has ended.
 pub fn on_ui(action: impl FnOnce(Rc<App>) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(app) = APP.with_borrow(Weak::upgrade) {
-            action(app);
+            guarded(|| action(app));
+        }
+    });
+}
+
+/// Runs what a callback, a timer or a message from another thread has to do. A panic in it ends only this
+/// action: the uploads and the rest of the app go on. It is in the log already.
+///
+/// All code of this app that Slint calls has to go through this, `on_ui` or `App::spawn`, because a panic
+/// that gets into Slint ends the program.
+pub fn guarded(action: impl FnOnce()) {
+    if catch_unwind(AssertUnwindSafe(action)).is_err() {
+        tell_about_panic();
+    }
+}
+
+fn tell_about_panic() {
+    #[cfg(feature = "test-build")]
+    PANICS.with(|panics| panics.set(panics.get() + 1));
+    // Later, because the window may be in the middle of something.
+    let _ = slint::invoke_from_event_loop(|| {
+        if let Some(app) = APP.with_borrow(Weak::upgrade) {
+            // If even this fails, there is no way left to show anything.
+            let _ = catch_unwind(AssertUnwindSafe(|| app.show_error(WENT_WRONG)));
         }
     });
 }
@@ -183,7 +217,11 @@ impl App {
         };
         let (history, states) = (self.history.clone(), self.upload.states.clone());
         let updates = self.paths.update_dir();
+        let previews = self.paths.preview_cache_dir();
+        let start = std::time::SystemTime::now();
         self.handle.spawn_blocking(move || {
+            // Copies that could not be deleted when the app ended, because they were open.
+            crate::inspector::clean_cache(&previews, start);
             if let Ok(days) = u32::try_from(days)
                 && days > 0
             {
@@ -230,10 +268,19 @@ impl App {
 
     // Work outside the user interface
 
-    /// Runs a future on this thread. It may use the app and the window.
+    /// Runs a future on this thread. It may use the app and the window. A panic, also one in the work it
+    /// waits for with `run`, ends the future with a message.
     pub fn spawn(self: &Rc<Self>, future: impl Future<Output = ()> + 'static) {
+        let mut future = Box::pin(future);
+        let guarded = poll_fn(move |context| {
+            let step = || future.as_mut().poll(context);
+            catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|_| {
+                tell_about_panic();
+                Poll::Ready(())
+            })
+        });
         // This fails only if there is no event loop, and then there is nothing to show either.
-        let _ = slint::spawn_local(future);
+        let _ = slint::spawn_local(guarded);
     }
 
     /// Runs network and file work on other threads and returns its result here.
@@ -311,14 +358,18 @@ impl App {
 
     /// The active bucket, without contacting it.
     pub fn connection(&self) -> Result<Connection, Error> {
-        let settings = self.settings.borrow();
+        self.connection_with(&self.settings.borrow())
+    }
+
+    /// The bucket that is active in `settings`.
+    pub fn connection_with(&self, settings: &Settings) -> Result<Connection, Error> {
         let profile = settings.active_profile();
         let credentials = self
             .credentials(&profile.id)
             .unwrap_or_else(|| Credentials::new("", ""));
         let find_proxy = uploader_platform::proxy::for_url;
         let log = self.log.clone();
-        Connection::new(profile, &credentials, &settings, log, find_proxy)
+        Connection::new(profile, &credentials, settings, log, find_proxy)
     }
 
     pub fn generation(&self) -> u64 {
@@ -588,13 +639,18 @@ impl App {
             }
             return;
         }
-        let app = self.clone();
+        /// The app can be ended later if this attempt stops for any reason.
+        struct Attempt(Rc<App>);
+        impl Drop for Attempt {
+            fn drop(&mut self) {
+                self.0.exiting.set(false);
+            }
+        }
+        let attempt = Attempt(self.clone());
         self.spawn(async move {
             // Changes in the settings that are not saved, then uploads that are not finished.
-            if app.settle_before_end().await {
+            if attempt.0.settle_before_end().await {
                 let _ = slint::quit_event_loop();
-            } else {
-                app.exiting.set(false);
             }
         });
     }
@@ -660,6 +716,7 @@ impl App {
         self.forget_credentials_if_wanted();
         self.hide_window();
         self.remove_tray();
+        crate::inspector::remove_cache(&self.paths.preview_cache_dir());
         if let Some(runtime) = self.runtime.take() {
             // Entries of the history may still be written, but an open Windows dialog must not hold this up.
             runtime.shutdown_timeout(Duration::from_secs(2));
@@ -711,6 +768,14 @@ fn log_panics(log: Arc<Log>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_ends_only_the_action() {
+        guarded(|| panic!("expected by this test"));
+        let mut is_done = false;
+        guarded(|| is_done = true);
+        assert!(is_done);
+    }
 
     /// This crate's tests use the engine as the program does. Only the test program accepts such an
     /// address.

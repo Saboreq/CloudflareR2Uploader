@@ -31,7 +31,7 @@ use uploader_r2::{
 
 use crate::{
     ButtonKind, MainWindow, Page, RowState, Upload, UploadRow,
-    app::{App, on_ui},
+    app::{App, guarded, on_ui},
     dialogs::Dialog,
 };
 
@@ -345,7 +345,9 @@ impl App {
                 let weak = Rc::downgrade(self);
                 page.$setter(move |$($argument),*| {
                     if let Some($app) = weak.upgrade() {
-                        $body;
+                        guarded(|| {
+                            $body;
+                        });
                     }
                 });
             };
@@ -363,8 +365,11 @@ impl App {
         on!(on_clear_completed, |app| app.upload.queue.clear_completed());
         on!(on_cancel, |app, id| app.cancel_upload(id as ItemId));
         on!(on_retry, |app, id| {
-            if app.upload.queue.retry(&[id as ItemId]) > 0 {
-                app.start_uploads();
+            let item = app.upload.queue.item(id as ItemId);
+            if let Some(item) = item
+                && app.upload.queue.retry(&[item.id]) > 0
+            {
+                app.start_uploads_for(&item.profile);
             }
         });
         on!(on_remove, |app, id| app
@@ -398,7 +403,10 @@ impl App {
 
     /// The saved settings with the changes made on this page.
     fn upload_settings(&self) -> Settings {
-        let mut settings = self.settings();
+        self.with_destination(self.settings())
+    }
+
+    fn with_destination(&self, mut settings: Settings) -> Settings {
         let destination = self.upload.destination.borrow();
         settings.key_prefix = object_key::normalize_prefix(&destination.prefix);
         settings.overwrite_behavior = destination.overwrite.stored();
@@ -440,14 +448,16 @@ impl App {
         page.set_destination(destination_text(bucket, &destination, key).into());
         page.set_prefix(destination.prefix.as_str().into());
         page.set_object_name(destination.name.as_str().into());
-        page.set_single_file(only.is_some_and(|item| item.status == Status::Queued));
+        page.set_single_file(
+            only.is_some_and(|item| item.status == Status::Queued && !item.is_retry),
+        );
         page.set_overwrite(destination.overwrite.stored());
         page.set_keep_folders(destination.keep_folders);
     }
 
     // The queue
 
-    fn browse(self: &Rc<Self>, folder: bool) {
+    pub fn browse(self: &Rc<Self>, folder: bool) {
         let app = self.clone();
         let owner = self.window_handle();
         self.spawn(async move {
@@ -496,21 +506,38 @@ impl App {
     }
 
     pub fn start_uploads(self: &Rc<Self>) {
+        self.start_uploads_for(&self.settings().active_bucket_profile_id);
+    }
+
+    /// Uploads what waits for the preferred profile, or else for another one. Only files that are tried
+    /// again can wait for a bucket that is not the active one.
+    fn start_uploads_for(self: &Rc<Self>, preferred: &str) {
         let queue = &self.upload.queue;
         if queue.is_running() {
             // New files join the current run.
             return;
         }
-        let connection = match self.connection() {
+        self.apply_destination();
+        let mut settings = self.settings();
+        let profile = queue.next_profile(preferred);
+        if let Some(id) = profile
+            && !settings.select_profile(&id)
+        {
+            self.show_error(
+                "The bucket a file was meant for is not in the settings any more. Remove the file from \
+                 the list and add it again.",
+            );
+            return;
+        }
+        let connection = match self.connection_with(&settings) {
             Ok(connection) => connection,
             Err(error) => {
                 self.show_error(error.explain().to_string());
                 return;
             }
         };
-        self.apply_destination();
         self.upload.answer_for_all.set(None);
-        let settings = self.upload_settings();
+        let settings = self.with_destination(settings);
         let ask: Ask = Arc::new(|conflict| {
             let (sender, answer) = oneshot::channel();
             on_ui(move |app| {
@@ -548,14 +575,15 @@ impl App {
                 ("Keep both", ButtonKind::Primary),
                 ("Skip", ButtonKind::Normal),
                 ("Overwrite", ButtonKind::Danger),
+                ("Cancel all uploads", ButtonKind::Normal),
             ]);
         // The upload may be cancelled while the question is open.
         let reply = self.ask_until(dialog, answer.closed()).await;
         let decision = match reply.as_ref().map(|reply| reply.button) {
             Some(0) => Decision::Rename,
             Some(1) => Decision::Skip,
-            Some(_) => Decision::Overwrite,
-            None => Decision::CancelAll,
+            Some(2) => Decision::Overwrite,
+            _ => Decision::CancelAll,
         };
         if reply.is_some_and(|reply| reply.option) {
             self.upload.answer_for_all.set(Some(decision));
@@ -678,7 +706,7 @@ impl App {
     }
 
     /// Draws what changed since the last call.
-    fn refresh_queue(&self) {
+    fn refresh_queue(self: &Rc<Self>) {
         let queue = &self.upload.queue;
         let rows = &self.upload.rows;
         let run = Run::of(queue);
@@ -686,6 +714,10 @@ impl App {
         if was_running && !run.is_running {
             // Files that were added for another bucket go where the page says from now on.
             self.apply_destination();
+            if queue.has_waiting_retries() {
+                // They were tried again during the run, for another bucket.
+                self.start_uploads();
+            }
         }
         let changes = queue.take_changes();
         let is_reordered = changes.order.is_some();
@@ -721,8 +753,8 @@ impl App {
         page.set_running(is_running);
         page.set_paused(is_running && queue.is_paused());
         page.set_can_upload(!is_running && totals.queued > 0);
-        page.set_can_retry(totals.failed > 0);
-        page.set_can_clear(totals.completed > 0);
+        page.set_can_retry(totals.failed + totals.cancelled > 0);
+        page.set_can_clear(totals.completed + totals.skipped > 0);
         page.set_fraction(totals.fraction() as f32);
         page.set_percent(format!("{}%", format::percent(totals.fraction())).into());
         page.set_amount(format::progress(totals.done, totals.total).into());
@@ -775,6 +807,7 @@ mod tests {
             public_url: None,
             bucket: "bucket".to_owned(),
             profile: "profile".to_owned(),
+            is_retry: false,
             elapsed: Duration::from_secs(3),
         }
     }

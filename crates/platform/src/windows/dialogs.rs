@@ -10,13 +10,14 @@ use windows::{
             CoTaskMemFree, CoUninitialize,
         },
         UI::Shell::{
-            FILEOPENDIALOGOPTIONS, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-            FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog,
-            IFileOpenDialog, IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
+            Common::COMDLG_FILTERSPEC, FILEOPENDIALOGOPTIONS, FOS_ALLOWMULTISELECT,
+            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS,
+            FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog, IFileSaveDialog,
+            IShellItem, SIGDN_FILESYSPATH,
         },
         UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
     },
-    core::{HSTRING, Interface, Result},
+    core::{HSTRING, Interface, PCWSTR, Result, w},
 };
 
 /// A plain message box, for errors before the app has a window of its own.
@@ -58,7 +59,7 @@ pub fn pick_folder(owner: isize, title: &str) -> Option<PathBuf> {
     open(owner, title, FOS_PICKFOLDERS).ok()?.pop()
 }
 
-/// Asks before an existing file is chosen.
+/// Asks before an existing file is chosen. A name that is typed without an extension gets that of `name`.
 pub fn save_file(owner: isize, title: &str, name: &str) -> Option<PathBuf> {
     let _com = Com::start();
     let save = || -> Result<PathBuf> {
@@ -67,11 +68,37 @@ pub fn save_file(owner: isize, title: &str, name: &str) -> Option<PathBuf> {
             let dialog: IFileSaveDialog =
                 CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
             dialog.SetFileName(&HSTRING::from(name))?;
+            if let Some(extension) = extension(name) {
+                let title = HSTRING::from(format!("{} file", extension.to_uppercase()));
+                let pattern = HSTRING::from(format!("*.{extension}"));
+                // Windows copies the texts.
+                dialog.SetFileTypes(&[
+                    COMDLG_FILTERSPEC {
+                        pszName: PCWSTR(title.as_ptr()),
+                        pszSpec: PCWSTR(pattern.as_ptr()),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("All files"),
+                        pszSpec: w!("*.*"),
+                    },
+                ])?;
+                dialog.SetDefaultExtension(&HSTRING::from(extension))?;
+            }
             show(&dialog.cast()?, owner, title, FOS_OVERWRITEPROMPT)?;
             path(&dialog.GetResult()?)
         }
     };
     save().ok()
+}
+
+/// The extension, if it is one that can be used in a pattern.
+fn extension(name: &str) -> Option<&str> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    let is_usual = !stem.is_empty()
+        && !extension.is_empty()
+        && extension.len() <= 12
+        && extension.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    is_usual.then_some(extension)
 }
 
 fn open(owner: isize, title: &str, options: FILEOPENDIALOGOPTIONS) -> Result<Vec<PathBuf>> {
@@ -110,5 +137,19 @@ unsafe fn path(item: &IShellItem) -> Result<PathBuf> {
         let path = text.to_hstring().to_os_string();
         CoTaskMemFree(Some(text.0.cast()));
         Ok(path.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extension;
+
+    #[test]
+    fn only_usual_extensions_become_a_file_type() {
+        assert_eq!(extension("activity-2026.csv"), Some("csv"));
+        assert_eq!(extension("a.tar.gz"), Some("gz"));
+        for name in ["README", ".gitignore", "a.", "a.b;c", "version 1.5 final"] {
+            assert_eq!(extension(name), None, "{name}");
+        }
     }
 }

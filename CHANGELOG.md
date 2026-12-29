@@ -15,7 +15,7 @@ The app is rewritten in Rust with Slint. It upgrades version 1 in place and keep
 ### Changed
 
 - .NET, WebView2 and the Visual C++ package are no longer needed. The setup removes the .NET files of version 1.
-- PDF previews are shown page by page. Text in them can no longer be selected.
+- PDF previews are shown page by page. Text in them, and in previews of text files, can no longer be selected; a button copies all text of a text file.
 - Deleting counts the objects inside folders first, and then asks with the real number and size.
 - "Continue the queue while minimised" now does what it says.
 - The installed folder no longer contains the README.

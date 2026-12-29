@@ -11,7 +11,10 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use tokio::sync::oneshot;
 use uploader_r2::error::Error;
 
-use crate::{ButtonKind, DialogButton, DialogData, Dialogs, Layers, MainWindow, app::App};
+use crate::{
+    ButtonKind, DialogButton, DialogData, Dialogs, Layers, MainWindow,
+    app::{App, guarded},
+};
 
 /// Returns what is wrong with the text, if anything.
 type Check = Box<dyn Fn(&str) -> Option<String>>;
@@ -116,19 +119,23 @@ impl App {
         dialogs.set_shown(ModelRc::from(self.dialogs.shown.clone()));
         let app = Rc::downgrade(self);
         dialogs.on_closed(move |button, text, option| {
-            if let Some(app) = app.upgrade() {
-                app.dialog_closed(usize::try_from(button).ok().map(|button| Reply {
-                    button,
-                    text: text.into(),
-                    option,
-                }));
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.dialog_closed(usize::try_from(button).ok().map(|button| Reply {
+                        button,
+                        text: text.into(),
+                        option,
+                    }));
+                }
+            })
         });
         let app = Rc::downgrade(self);
         dialogs.on_edited(move |text| {
-            if let Some(app) = app.upgrade() {
-                app.check_dialog(&text);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.check_dialog(&text);
+                }
+            })
         });
         let is_open = !self.dialogs.waiting.borrow().is_empty();
         window.global::<Layers>().set_dialog(is_open);

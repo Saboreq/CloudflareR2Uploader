@@ -17,7 +17,8 @@ use uploader_platform::{clipboard, dialogs as native, locale};
 
 use crate::{
     Activity, ActivityField, ActivityKind, ActivityRow, ActivityTone, ButtonKind, MainWindow, Page,
-    app::App, dialogs::Dialog,
+    app::{App, guarded},
+    dialogs::Dialog,
 };
 
 /// How long the page waits for more letters, or for more entries, before it reads the history again.
@@ -271,7 +272,9 @@ impl App {
                 let weak = Rc::downgrade(self);
                 page.$setter(move |$($argument),*| {
                     if let Some($app) = weak.upgrade() {
-                        $body;
+                        guarded(|| {
+                            $body;
+                        });
                     }
                 });
             };
@@ -349,9 +352,11 @@ impl App {
         }
         let app = Rc::downgrade(self);
         timer.start(TimerMode::SingleShot, DELAY, move || {
-            if let Some(app) = app.upgrade() {
-                app.load_activity();
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.load_activity();
+                }
+            })
         });
     }
 

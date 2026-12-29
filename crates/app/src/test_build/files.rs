@@ -355,7 +355,14 @@ impl SelfTest {
         })
         .await;
         self.shot("dialog-temporary-link").await;
+        self.answer(0, "", false);
+        pause(200).await;
+        assert!(self.dialog_is("Temporary link created"));
         self.answer(-1, "", false);
+        self.until("the link stayed until it was closed", || {
+            self.app.dialog_title().is_none()
+        })
+        .await;
     }
 
     async fn deleting(&self, page: &Files<'_>) {

@@ -7,7 +7,10 @@ use tokio_util::sync::CancellationToken;
 use uploader_core::text;
 
 use crate::{
-    ConnectionState, MainWindow, Names, Page, Shell, app::App, settings::Section, upload::shorten,
+    ConnectionState, MainWindow, Names, Page, Shell,
+    app::{App, guarded},
+    settings::Section,
+    upload::shorten,
 };
 
 pub struct State {
@@ -48,31 +51,39 @@ impl App {
         shell.set_page(self.shell.page.get());
         let app = Rc::downgrade(self);
         shell.on_page_changed(move |page| {
-            if let Some(app) = app.upgrade() {
-                app.show_page(page);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.show_page(page);
+                }
+            })
         });
         let app = Rc::downgrade(self);
         shell.on_select_bucket(move |index| {
-            if let Some(app) = app.upgrade() {
-                let settings = app.settings();
-                let profile = settings.bucket_profiles.get(index as usize);
-                if let Some(profile) = profile {
-                    app.select_profile(&profile.id);
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    let settings = app.settings();
+                    let profile = settings.bucket_profiles.get(index as usize);
+                    if let Some(profile) = profile {
+                        app.select_profile(&profile.id);
+                    }
                 }
-            }
+            })
         });
         let app = Rc::downgrade(self);
         shell.on_check_connection(move || {
-            if let Some(app) = app.upgrade() {
-                app.check_connection();
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.check_connection();
+                }
+            })
         });
         let app = Rc::downgrade(self);
         shell.on_open_settings(move || {
-            if let Some(app) = app.upgrade() {
-                app.open_settings(Section::Connection);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.open_settings(Section::Connection);
+                }
+            })
         });
         self.push_shell(window);
     }

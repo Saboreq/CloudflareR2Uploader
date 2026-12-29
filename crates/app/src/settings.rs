@@ -15,7 +15,9 @@ use uploader_r2::client::Connection;
 pub use crate::SettingsSection as Section;
 use crate::{
     ButtonKind, ConnectionTest, Layers, MainWindow, SettingsBucket, SettingsForm, SettingsValues,
-    app::App, dialogs::Dialog, updates::Progress,
+    app::{App, guarded},
+    dialogs::Dialog,
+    updates::Progress,
 };
 use draft::Draft;
 
@@ -128,7 +130,9 @@ impl App {
                 let weak = Rc::downgrade(self);
                 form.$setter(move |$($argument),*| {
                     if let Some($app) = weak.upgrade() {
-                        $body;
+                        guarded(|| {
+                            $body;
+                        });
                     }
                 });
             };
@@ -177,8 +181,9 @@ impl App {
         form.set_version(env!("CARGO_PKG_VERSION").into());
         form.set_log_folder(self.paths.log_dir().to_string_lossy().as_ref().into());
         form.set_section(self.settings_page.section.get());
-        let is_open = self.settings_page.draft.borrow().is_some();
-        window.global::<Layers>().set_settings(is_open);
+        window
+            .global::<Layers>()
+            .set_settings(self.are_settings_open());
         self.push_draft(window);
         self.push_test(window);
         push_updates(&form, self.update_progress());
@@ -188,6 +193,10 @@ impl App {
         if !shell::open_folder(&folder) {
             self.show_error("The folder could not be opened");
         }
+    }
+
+    pub fn are_settings_open(&self) -> bool {
+        self.settings_page.draft.borrow().is_some()
     }
 
     /// Opens the settings, or shows another part of them if they are open.

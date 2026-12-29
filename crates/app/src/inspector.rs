@@ -7,7 +7,7 @@ use std::{
     path::Path,
     rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 use slint::{
@@ -22,7 +22,7 @@ use uploader_r2::{CancellationToken, Error, browse::Details, operations::Entry, 
 
 use crate::{
     Files, Inspector, MainWindow, MetaEntry, MetaGroup, PreviewState, TypeCount,
-    app::App,
+    app::{App, guarded},
     files::{amount, file_kind, row},
     upload::shown_name,
 };
@@ -34,11 +34,11 @@ use worker::{Kind, Picture, Problem, Worker};
 /// 1.x stored this width but always drew the panel 380 wide, so it was never the choice of the user.
 const UNUSED_WIDTH: i32 = 360;
 const WIDTH: i32 = 380;
-/// Copies of objects that were opened from the preview are kept this long.
-const CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// Copies of objects that were opened from the preview take at most this much space, next to the newest.
+const CACHE_SIZE: u64 = 100 << 20;
 /// Rows of a large selection beyond this are only counted.
 const MOST_ROWS: usize = 100;
-/// Longer lines of text are cut on screen. Copying takes all of it.
+/// Longer lines of text are cut on screen and end with "…". Copying takes all of it.
 const LONGEST_LINE: usize = 2000;
 const ZOOM_STEPS: [f32; 8] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
 
@@ -121,7 +121,7 @@ fn describe_kind(item: &Item, content_type: &str, picture: &Picture) -> String {
     }
 }
 
-fn object_groups(item: &Item, details: &Details, picture: &Picture) -> Vec<Group> {
+fn object_groups(item: &Item, details: &Details, picture: &Picture, is_public: bool) -> Vec<Group> {
     let size = format!(
         "{} ({} bytes)",
         format::size(details.size),
@@ -151,6 +151,12 @@ fn object_groups(item: &Item, details: &Details, picture: &Picture) -> Vec<Group
         class => class,
     };
     object.push(Fact::new("Storage class", class));
+    let visibility = if is_public {
+        "Public URL configured"
+    } else {
+        "No public URL"
+    };
+    object.push(Fact::new("Visibility", visibility));
     vec![("FILE DETAILS", facts), ("OBJECT", object)]
 }
 
@@ -314,7 +320,12 @@ fn lines(text: &str) -> (Vec<SharedString>, usize) {
     let mut widest = 0;
     let lines = text.lines().map(|line| {
         let line = line.replace('\t', "    ");
-        let line = text::truncate_utf16(&line, LONGEST_LINE);
+        let start = text::truncate_utf16(&line, LONGEST_LINE);
+        let line = if start.len() < line.len() {
+            format!("{start}…")
+        } else {
+            line
+        };
         // Letters of many scripts are twice as wide.
         let columns = line.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
         widest = widest.max(columns);
@@ -345,15 +356,12 @@ fn problem_text(kind: Kind, problem: Problem) -> (&'static str, &'static str) {
     }
 }
 
-/// Removes old copies. Everything in this folder belongs to this app.
-fn clean_cache(folder: &Path) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let changed = entry.metadata().and_then(|data| data.modified()).ok();
-        let age = changed.and_then(|time| SystemTime::now().duration_since(time).ok());
-        if age.is_some_and(|age| age > CACHE_AGE) {
+/// Removes the copies an earlier run of the app left behind, which are older than `start`. Everything in
+/// this folder belongs to this app.
+pub fn clean_cache(folder: &Path, start: SystemTime) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let changed = entry.metadata().and_then(|data| data.modified());
+        if changed.is_ok_and(|time| time < start) {
             // A copy that is still open stays until the next time.
             let path = entry.path();
             let _ = if path.is_dir() {
@@ -363,6 +371,39 @@ fn clean_cache(folder: &Path) {
             };
         }
     }
+}
+
+/// Removes copies, the oldest first, until the others need no more than `limit` bytes. `keep` stays.
+fn limit_cache(folder: &Path, keep: &Path, limit: u64) {
+    let copies = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut copies: Vec<_> = copies
+        .map(|entry| entry.path())
+        .filter(|path| path != keep)
+        .map(|path| {
+            let (files, _) = uploader_core::paths::files_below(&path);
+            let size: u64 = files
+                .iter()
+                .filter_map(|file| Some(file.metadata().ok()?.len()))
+                .sum();
+            let changed = path.metadata().and_then(|data| data.modified()).ok();
+            (changed, path, size)
+        })
+        .collect();
+    copies.sort();
+    let mut total: u64 = copies.iter().map(|(_, _, size)| size).sum();
+    for (_, path, size) in copies {
+        if total <= limit {
+            break;
+        }
+        if fs::remove_dir_all(path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
+/// Removes all copies when the app ends. One that is still open goes at the next start.
+pub fn remove_cache(folder: &Path) {
+    let _ = fs::remove_dir_all(folder);
 }
 
 /// Decodes a picture in another process, which ends at once if `cancel` is.
@@ -391,7 +432,9 @@ impl App {
                 let weak = Rc::downgrade(self);
                 panel.$setter(move |$($argument),*| {
                     if let Some($app) = weak.upgrade() {
-                        $body;
+                        guarded(|| {
+                            $body;
+                        });
                     }
                 });
             };
@@ -746,12 +789,23 @@ impl App {
         });
     }
 
+    /// Whether people can open objects of this bucket without a temporary link, as far as the settings say.
+    fn has_public_url(&self) -> bool {
+        let settings = self.settings();
+        !settings.active_profile().public_base_url.trim().is_empty()
+    }
+
     fn push_details(&self, item: &Item) {
         if let Some(window) = self.window() {
             let panel = window.global::<Inspector>();
             let details = self.inspector.details.borrow();
             let picture = self.inspector.picture.borrow();
-            panel.set_groups(shown_groups(object_groups(item, &details, &picture)));
+            panel.set_groups(shown_groups(object_groups(
+                item,
+                &details,
+                &picture,
+                self.has_public_url(),
+            )));
             panel.set_metadata(shown_groups(metadata_groups(&details, &picture)));
         }
     }
@@ -764,7 +818,7 @@ impl App {
         if !item.is_folder {
             let details = self.inspector.details.borrow();
             let picture = self.inspector.picture.borrow();
-            groups = object_groups(item, &details, &picture);
+            groups = object_groups(item, &details, &picture, self.has_public_url());
             groups.extend(metadata_groups(&details, &picture));
         }
         if !groups.is_empty() {
@@ -798,7 +852,7 @@ impl App {
             let (target, size) = (path.clone(), entry.size);
             let is_there = app
                 .run_blocking(move || {
-                    clean_cache(&cache);
+                    limit_cache(&cache, &folder, CACHE_SIZE);
                     let _ = fs::create_dir_all(&folder);
                     target.metadata().is_ok_and(|file| file.len() == size)
                 })
@@ -827,7 +881,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, time::Duration};
 
     use super::*;
 
@@ -857,11 +911,13 @@ mod tests {
         };
         let item = item("icon.png", 62_668);
         let empty = Picture::default();
-        let groups = object_groups(&item, &details, &empty);
+        let groups = object_groups(&item, &details, &empty, true);
         assert_eq!(value(&groups, "Kind").unwrap(), "PNG image");
         assert_eq!(value(&groups, "Size").unwrap(), "61.2 KB (62,668 bytes)");
         assert_eq!(value(&groups, "Dimensions"), None);
         assert_eq!(value(&groups, "Storage class").unwrap(), "Standard");
+        let visibility = value(&groups, "Visibility").unwrap();
+        assert_eq!(visibility, "Public URL configured");
 
         let picture = Picture {
             full_width: 512,
@@ -870,9 +926,10 @@ mod tests {
             facts: vec![("Color".to_owned(), "RGBA".to_owned())],
             ..Picture::default()
         };
-        let groups = object_groups(&item, &details, &picture);
+        let groups = object_groups(&item, &details, &picture, false);
         assert_eq!(value(&groups, "Kind").unwrap(), "PNG image · RGBA");
         assert_eq!(value(&groups, "Dimensions").unwrap(), "512 × 256 px");
+        assert_eq!(value(&groups, "Visibility").unwrap(), "No public URL");
 
         let titles = |picture| {
             let groups = metadata_groups(&details, picture);
@@ -891,6 +948,42 @@ mod tests {
     }
 
     #[test]
+    fn copies_of_objects_do_not_stay() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = directory.path().join("cache");
+        let copy = |name: &str, size: usize| {
+            let folder = cache.join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("object.png"), vec![0; size]).unwrap();
+            // The time of a folder tells which one is older.
+            std::thread::sleep(Duration::from_millis(30));
+            folder
+        };
+        let (old, middle, new) = (copy("c", 50), copy("b", 50), copy("a", 50));
+        limit_cache(&cache, &new, 100);
+        assert!(old.exists() && middle.exists() && new.exists());
+        limit_cache(&cache, &new, 60);
+        assert!(!old.exists() && middle.exists() && new.exists());
+
+        let start = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(30));
+        let opened = copy("d", 1);
+        clean_cache(&cache, start);
+        assert!(!middle.exists() && !new.exists() && opened.exists());
+        remove_cache(&cache);
+        assert!(!cache.exists());
+    }
+
+    #[test]
+    fn a_line_that_was_cut_says_so() {
+        let text = format!("short\n{}\n{}", "x".repeat(LONGEST_LINE), "y".repeat(3000));
+        let (lines, _) = lines(&text);
+        assert_eq!(lines[0], "short");
+        assert!(lines[1].ends_with('x'));
+        assert!(lines[2].ends_with("y…") && lines[2].chars().count() == LONGEST_LINE + 1);
+    }
+
+    #[test]
     fn a_pdf_has_pages_instead_of_pixels() {
         let details = Details {
             content_type: "application/pdf".to_owned(),
@@ -900,7 +993,7 @@ mod tests {
             pages: 12,
             ..Picture::default()
         };
-        let groups = object_groups(&item("a.pdf", 1), &details, &picture);
+        let groups = object_groups(&item("a.pdf", 1), &details, &picture, false);
         assert_eq!(value(&groups, "Pages").unwrap(), "12");
         assert_eq!(
             value(&groups, "Kind").unwrap(),
@@ -979,7 +1072,8 @@ mod tests {
         assert_eq!(shown, ["a    b", "報告"]);
         assert_eq!(columns, 6);
         let (shown, columns) = lines(&"x".repeat(5000));
-        assert_eq!((shown[0].len(), columns), (LONGEST_LINE, LONGEST_LINE));
+        assert_eq!(shown[0].chars().count(), LONGEST_LINE + 1);
+        assert_eq!(columns, LONGEST_LINE + 2);
     }
 
     #[test]

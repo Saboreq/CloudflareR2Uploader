@@ -1,4 +1,5 @@
-//! Files that are dragged onto the window.
+//! What the native window tells the app: files that are dragged onto it, its size, and shortcuts that
+//! work wherever the focus is.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -6,16 +7,50 @@ use slint::{
     ComponentHandle,
     winit_030::{
         EventResult, WinitWindowAccessor,
-        winit::{event::WindowEvent, raw_window_handle::HasWindowHandle},
+        winit::{
+            event::{ElementState, WindowEvent},
+            keyboard::{Key, ModifiersState},
+            raw_window_handle::HasWindowHandle,
+        },
     },
 };
 
 use uploader_platform::drop_target::{DropEvent, register};
 
 use crate::{
-    MainWindow, Upload,
-    app::{App, on_ui},
+    MainWindow, Page, Upload,
+    app::{App, guarded, on_ui},
+    settings::Section,
 };
+
+/// The same keys as in version 1. They do not depend on the focus, because Slint has none after a click
+/// on a row that disappears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shortcut {
+    Page(Page),
+    AddFiles,
+    AddFolder,
+    Upload,
+    Settings,
+}
+
+/// `character` is what the key means in the current keyboard layout.
+fn shortcut(character: &str, keys: ModifiersState, page: Page) -> Option<Shortcut> {
+    const CONTROL_SHIFT: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::SHIFT);
+    let character = character.to_lowercase();
+    Some(match (keys, character.as_str()) {
+        (ModifiersState::ALT, "u") => Shortcut::Page(Page::Upload),
+        (ModifiersState::ALT, "b") => Shortcut::Page(Page::Files),
+        (ModifiersState::ALT, "a") => Shortcut::Page(Page::Activity),
+        (ModifiersState::ALT, "o") => Shortcut::AddFiles,
+        (ModifiersState::ALT, "d") => Shortcut::AddFolder,
+        (ModifiersState::ALT, "p") => Shortcut::Upload,
+        (ModifiersState::CONTROL, ",") => Shortcut::Settings,
+        (ModifiersState::CONTROL, "o") if page == Page::Upload => Shortcut::AddFiles,
+        (CONTROL_SHIFT, "o") if page == Page::Upload => Shortcut::AddFolder,
+        _ => return None,
+    })
+}
 
 /// The native handle of the window, if it exists already.
 pub fn handle(window: &MainWindow) -> Option<isize> {
@@ -45,11 +80,26 @@ pub fn accept(window: &MainWindow, app: &Rc<App>) {
     let weak = window.as_weak();
     let was_minimized = Cell::new(false);
     let app = Rc::downgrade(app);
+    let modifiers = Cell::new(ModifiersState::empty());
     window.window().on_winit_window_event(move |window, event| {
+        if let WindowEvent::ModifiersChanged(new) = event {
+            modifiers.set(new.state());
+        }
+        if let WindowEvent::KeyboardInput { event, .. } = event
+            && event.state == ElementState::Pressed
+            && let Key::Character(character) = &event.logical_key
+            && let Some(app) = app.upgrade()
+            && let Some(shortcut) = shortcut(character, modifiers.get(), app.page())
+        {
+            if !event.repeat {
+                on_ui(move |app| app.use_shortcut(shortcut));
+            }
+            return EventResult::PreventDefault;
+        }
         // Windows reports minimising as a change of the size.
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Moved(_)) {
             if let Some(app) = app.upgrade() {
-                app.keep_placement(window);
+                guarded(|| app.keep_placement(window));
             }
             let is_minimized = is_minimized(window);
             if was_minimized.replace(is_minimized) != is_minimized {
@@ -86,6 +136,21 @@ pub fn accept(window: &MainWindow, app: &Rc<App>) {
 }
 
 impl App {
+    /// Does nothing while a question or the settings are in front of the page.
+    pub fn use_shortcut(self: &Rc<Self>, shortcut: Shortcut) {
+        if !self.dialogs.is_empty() || self.are_settings_open() {
+            return;
+        }
+        match shortcut {
+            Shortcut::Page(page) => self.show_page(page),
+            Shortcut::AddFiles => self.browse(false),
+            Shortcut::AddFolder => self.browse(true),
+            Shortcut::Upload if self.upload.queue.totals().queued > 0 => self.start_uploads(),
+            Shortcut::Upload => {}
+            Shortcut::Settings => self.open_settings(Section::Connection),
+        }
+    }
+
     fn handle_drop(self: &Rc<Self>, event: DropEvent) {
         match event {
             DropEvent::Hover(_) => {}
@@ -103,5 +168,36 @@ impl App {
                     .info("App.Drop", &format!("Unusual answers of a source: {text}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_need_exactly_their_keys() {
+        const ALT: ModifiersState = ModifiersState::ALT;
+        const CONTROL: ModifiersState = ModifiersState::CONTROL;
+        const SHIFT: ModifiersState = ModifiersState::SHIFT;
+        let on = shortcut;
+        assert_eq!(
+            on("b", ALT, Page::Upload),
+            Some(Shortcut::Page(Page::Files))
+        );
+        assert_eq!(
+            on("B", ALT, Page::Upload),
+            Some(Shortcut::Page(Page::Files))
+        );
+        assert_eq!(on("o", ALT, Page::Files), Some(Shortcut::AddFiles));
+        assert_eq!(on(",", CONTROL, Page::Files), Some(Shortcut::Settings));
+        assert_eq!(on("o", CONTROL, Page::Upload), Some(Shortcut::AddFiles));
+        let folder = on("O", CONTROL | SHIFT, Page::Upload);
+        assert_eq!(folder, Some(Shortcut::AddFolder));
+        // Not on other pages, and not while text is typed, also with AltGr.
+        assert_eq!(on("o", CONTROL, Page::Files), None);
+        assert_eq!(on("a", ModifiersState::empty(), Page::Upload), None);
+        assert_eq!(on("a", CONTROL | ALT, Page::Upload), None);
+        assert_eq!(on("ą", ALT, Page::Upload), None);
     }
 }

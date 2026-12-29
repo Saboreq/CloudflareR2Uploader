@@ -875,19 +875,23 @@ impl App {
                 item.name,
                 locale::date_time(link.expires)
             );
-            let dialog = Dialog::new("Temporary link created", message)
-                .subject(link.url.as_str())
-                .buttons(&[
-                    ("Copy link", ButtonKind::Primary),
-                    ("Open in browser", ButtonKind::Normal),
-                    ("Close", ButtonKind::Normal),
-                ]);
-            match app.ask(dialog).await.map(|reply| reply.button) {
-                Some(0) => app.copy_text(&link.url, "Temporary link copied"),
-                Some(1) if !shell::open_url(&link.url) => {
-                    app.show_error("The browser could not be opened.");
+            // Stays open, because the link can be tried and copied, but not shown again.
+            loop {
+                let dialog = Dialog::new("Temporary link created", message.as_str())
+                    .subject(link.url.as_str())
+                    .buttons(&[
+                        ("Copy link", ButtonKind::Primary),
+                        ("Open in browser", ButtonKind::Normal),
+                        ("Close", ButtonKind::Normal),
+                    ]);
+                match app.ask(dialog).await.map(|reply| reply.button) {
+                    Some(0) => app.copy_text(&link.url, "Temporary link copied"),
+                    Some(1) if !shell::open_url(&link.url) => {
+                        app.show_error("The browser could not be opened.");
+                    }
+                    Some(1) => {}
+                    _ => break,
                 }
-                _ => {}
             }
         });
     }

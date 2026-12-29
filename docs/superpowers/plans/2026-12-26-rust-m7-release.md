@@ -78,3 +78,11 @@ Run the setup of 1.1.0. It installs into the same folder and reads the same data
 - 1.0.0 was a 32-bit setup, so its uninstaller (`unins000.exe` and `.dat`) stays in the folder after an upgrade, also from 1.0.0 to 1.1.0. Windows uses the right one.
 - Uninstalling leaves the "start with Windows" entry, as in version 1.
 - Twelve packages contain no licence file. `licenses/Rust-packages.txt` lists them with the licence they state.
+- Text in the preview of a text file cannot be selected with the mouse, as it could in version 1. The list draws only the visible lines, which keeps large files fast. The copy button takes all of the text.
+- A panic in the app's own code (callbacks, timers, tasks, uploads) is logged and becomes a message, and the app goes on. A panic inside Slint, its window library or a system library still ends the app, because nothing says in what state they would be. Unfinished uploads can be continued after the next start, as after a power cut.
+
+## After the comparison with version 1
+
+- A file that is tried again keeps its object key and its bucket profile. If the bucket name of that profile was corrected in the settings, the new name is used. Files for another profile are uploaded in a run of their own after the current one.
+- Copies made for "Open" are deleted when the app ends, or at the next start if they were still open then. They take at most 100 MB next to the newest one.
+- The keys of the whole window (Alt+U, Alt+B, Alt+A, Alt+O, Alt+D, Alt+P, Ctrl+comma, and Ctrl+O and Ctrl+Shift+O on the Upload page) are read from the window's own events, so they do not depend on the focus. They do nothing behind a question or the settings.

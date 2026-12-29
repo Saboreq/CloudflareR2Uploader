@@ -14,7 +14,7 @@ use uploader_platform::update::{Channel, Error};
 
 use crate::{
     ButtonKind,
-    app::{App, on_ui},
+    app::{App, guarded, on_ui},
     dialogs::Dialog,
 };
 
@@ -92,6 +92,14 @@ fn offer(manifest: &Manifest) -> Progress {
     }
 }
 
+struct Attempt(Rc<App>);
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.0.updates.is_installing.set(false);
+    }
+}
+
 impl App {
     #[allow(dead_code, reason = "used by the Settings page")]
     pub fn update_progress(&self) -> Progress {
@@ -107,12 +115,14 @@ impl App {
     pub fn look_for_updates_later(self: &Rc<Self>) {
         let app = Rc::downgrade(self);
         Timer::single_shot(FIRST_CHECK, move || {
-            if let Some(app) = app.upgrade()
-                && app.are_settings_known()
-                && app.settings().check_for_updates_automatically
-            {
-                app.check_for_updates(false);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade()
+                    && app.are_settings_known()
+                    && app.settings().check_for_updates_automatically
+                {
+                    app.check_for_updates(false);
+                }
+            })
         });
     }
 
@@ -244,6 +254,11 @@ impl App {
         self.set_update_progress(available.as_ref().map_or(Progress::Unknown, offer));
     }
 
+    #[cfg(feature = "test-build")]
+    pub fn is_installing_update(&self) -> bool {
+        self.updates.is_installing.get()
+    }
+
     /// Asks, then ends the app and starts the installer. Does nothing without a checked installer.
     pub fn install_update(self: &Rc<Self>) {
         let state = &self.updates;
@@ -260,8 +275,9 @@ impl App {
         }
         let app = self.clone();
         self.spawn(async move {
-            app.ask_and_install(channel, manifest, path).await;
-            app.updates.is_installing.set(false);
+            // Another attempt is possible after this one, however it ends.
+            let attempt = Attempt(app);
+            attempt.0.ask_and_install(channel, manifest, path).await;
         });
     }
 

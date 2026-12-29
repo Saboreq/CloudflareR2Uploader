@@ -13,7 +13,7 @@ use uploader_r2::{CancellationToken, operations::Progress};
 use super::amount;
 use crate::{
     ButtonKind, Files, MainWindow,
-    app::{App, on_ui},
+    app::{App, guarded, on_ui},
     dialogs::Dialog,
 };
 
@@ -119,9 +119,11 @@ impl App {
         });
         let (app, id) = (Rc::downgrade(self), job.id);
         Timer::single_shot(DELAY, move || {
-            if let Some(app) = app.upgrade() {
-                app.change_job(id, |current| current.is_visible = true);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.change_job(id, |current| current.is_visible = true);
+                }
+            })
         });
         Some(job)
     }

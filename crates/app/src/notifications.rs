@@ -291,6 +291,7 @@ mod tests {
             public_url: None,
             bucket: "bucket".to_owned(),
             profile: String::new(),
+            is_retry: false,
             elapsed: Duration::ZERO,
         };
         finished.add(&item);

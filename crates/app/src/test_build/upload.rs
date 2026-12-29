@@ -216,16 +216,30 @@ impl SelfTest {
             || self.dialog_is("This object already exists"),
         )
         .await;
-        // Tab stays inside the dialog: the close button, the box, three buttons, and around again.
-        self.tab(7).await;
+        // Tab stays inside the dialog: the close button, the box, four buttons, and around again.
+        self.tab(8).await;
         self.press(Key::Escape);
         self.until("Escape cancels like the close button", || {
             !page.get_running() && self.row("one.txt").status == "Cancelled"
         })
         .await;
         assert_eq!(self.server.object("one.txt").unwrap().data, "older");
-        page.invoke_retry(self.row("one.txt").id);
+        assert!(page.get_can_retry(), "cancelled files can be tried again");
+        page.invoke_retry_failed();
         self.until("the question appears again", || {
+            self.dialog_is("This object already exists")
+        })
+        .await;
+        self.answer(3, "", false);
+        // The page itself is drawn a moment later.
+        self.until("\"Cancel all uploads\" does that", || {
+            let totals = self.app.upload.queue.totals();
+            !self.app.upload.queue.is_running() && totals.queued == 0 && totals.cancelled > 0
+        })
+        .await;
+        assert_eq!(self.server.object("one.txt").unwrap().data, "older");
+        page.invoke_retry(self.row("one.txt").id);
+        self.until("the question appears once more", || {
             self.dialog_is("This object already exists")
         })
         .await;

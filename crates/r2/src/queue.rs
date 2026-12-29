@@ -60,6 +60,9 @@ impl Status {
     }
 }
 
+const BROKEN: &str =
+    "Something went wrong in the app. The log has more about it. Try the upload again.";
+
 /// Everything the user interface shows about one file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -84,6 +87,8 @@ pub struct Item {
     /// The bucket the file went to, or is going to, and its profile.
     pub bucket: String,
     pub profile: String,
+    /// Tried again, so it goes where it was meant to go at first. New destination settings do not apply.
+    pub is_retry: bool,
     pub elapsed: Duration,
 }
 
@@ -311,6 +316,7 @@ impl Queue {
                     public_url: None,
                     bucket: settings.active_profile().bucket_name.clone(),
                     profile: settings.active_profile().id.clone(),
+                    is_retry: false,
                     elapsed: Duration::ZERO,
                 },
                 cancel: None,
@@ -325,7 +331,7 @@ impl Queue {
         result
     }
 
-    /// Applies new destination settings to files that have not started. `name` replaces the file name if
+    /// Applies new destination settings to files that were never started. `name` replaces the file name if
     /// there is only one file.
     pub fn set_destination(&self, settings: &Settings, name: Option<&str>) {
         let mut state = self.lock();
@@ -349,7 +355,7 @@ impl Queue {
             // While uploads are running, another bucket must not take over files that were queued for the
             // first one.
             let is_elsewhere = run.is_some() && item.profile != profile.id;
-            if item.status != Status::Queued || is_elsewhere {
+            if item.status != Status::Queued || item.is_retry || is_elsewhere {
                 continue;
             }
             item.key = match &name {
@@ -423,6 +429,28 @@ impl Queue {
     /// The profile whose files are being uploaded.
     pub fn running_profile(&self) -> Option<String> {
         self.lock().run.as_ref().map(|run| run.profile.clone())
+    }
+
+    /// The profile the next run should be for: the preferred one if files wait for it, or else that of the
+    /// first file that waits.
+    pub fn next_profile(&self, preferred: &str) -> Option<String> {
+        let state = self.lock();
+        let items = state.entries.iter().map(|entry| &entry.item);
+        let mut waiting = items.filter(|item| item.status == Status::Queued);
+        let first = waiting.next()?;
+        let is_wanted = first.profile == preferred || waiting.any(|item| item.profile == preferred);
+        Some(if is_wanted {
+            preferred.to_owned()
+        } else {
+            first.profile.clone()
+        })
+    }
+
+    /// Whether files that were tried again still wait, for example for the end of a run for another bucket.
+    pub fn has_waiting_retries(&self) -> bool {
+        let state = self.lock();
+        let mut items = state.entries.iter().map(|entry| &entry.item);
+        items.any(|item| item.is_retry && item.status == Status::Queued)
     }
 
     pub fn is_paused(&self) -> bool {
@@ -727,7 +755,8 @@ impl Queue {
         (self.0.on_change)();
     }
 
-    /// Puts failed, cancelled or skipped files back in the queue, with their current size and date.
+    /// Puts failed, cancelled or skipped files back in the queue, with their current size and date. Their
+    /// key and profile stay the same, so that parts which are on R2 already are used.
     pub fn retry(&self, ids: &[ItemId]) -> usize {
         let mut count = 0;
         for id in ids {
@@ -742,6 +771,7 @@ impl Queue {
             self.update(*id, |item| {
                 item.file = file;
                 item.status = Status::Queued;
+                item.is_retry = true;
                 item.detail.clear();
                 item.error.clear();
                 item.error_code.clear();
@@ -798,7 +828,20 @@ impl Drop for RunGuard {
     fn drop(&mut self) {
         let mut state = self.0.lock();
         if state.run.as_ref().is_some_and(|run| run.number == self.1) {
+            // Only a panic gets here with a run that has not ended.
             self.0.end_run(&mut state);
+            state.leaving.clear();
+            let State {
+                entries, changed, ..
+            } = &mut *state;
+            for entry in entries {
+                if entry.cancel.take().is_some() {
+                    entry.item.status = Status::Failed;
+                    entry.item.bytes_per_second = 0.0;
+                    entry.item.error = BROKEN.to_owned();
+                    changed.insert(entry.item.id);
+                }
+            }
         }
         drop(state);
         (self.0.0.on_change)();

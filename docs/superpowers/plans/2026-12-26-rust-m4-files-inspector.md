@@ -46,7 +46,6 @@ It ends when the preview closes or changes, when the window closes, after 20 sec
 
 ## Not finished
 
-- Alt+U, Alt+B and the other shortcuts of the whole window belong to the shell.
 - Exiting during a job stops it without a question. Partial downloads are removed; a move may leave objects in both places.
 
 ## After the review

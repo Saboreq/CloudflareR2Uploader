@@ -124,14 +124,18 @@ pub fn start(app: &Rc<App>) {
     };
     let folder = PathBuf::from(folder.unwrap_or_else(|| "screenshots".to_owned()));
     let app = app.clone();
-    app.clone().spawn(async move {
+    // Not with `App::spawn`, because a failed check has to end the program.
+    let _ = slint::spawn_local(async move {
         let test = SelfTest {
             server: SERVER.with(|server| server.get().unwrap().clone()),
             app,
             folder,
+            expected_panics: Default::default(),
         };
         fs::create_dir_all(&test.folder).unwrap();
         test.run().await;
+        let panics = crate::app::PANICS.with(|panics| panics.get());
+        assert_eq!(panics, test.expected_panics.get(), "see the log");
         test.say("Everything worked.");
         test.app.exit();
     });
@@ -141,7 +145,7 @@ pub fn start(app: &Rc<App>) {
 #[cfg(windows)]
 fn end_session(app: &Rc<App>) {
     let app = app.clone();
-    app.clone().spawn(async move {
+    let _ = slint::spawn_local(async move {
         assert!(app.window().is_none(), "start this with --background");
         app.change_settings(|settings| settings.forget_credentials_on_exit = true);
         assert!(app.paths.credentials_file().exists());
@@ -160,6 +164,7 @@ struct SelfTest {
     app: Rc<App>,
     server: Rc<FakeR2>,
     folder: PathBuf,
+    expected_panics: std::cell::Cell<usize>,
 }
 
 async fn pause(milliseconds: u64) {
@@ -318,6 +323,48 @@ impl SelfTest {
         dialogs.invoke_closed(button, text.into(), option);
     }
 
+    async fn panics_and_shortcuts(&self) {
+        use crate::files_in::Shortcut;
+        let app = self.app.clone();
+        self.app.spawn(async move {
+            app.run(async { panic!("expected: in a worker") }).await;
+        });
+        crate::app::guarded(|| panic!("expected: in a callback"));
+        self.expected_panics.set(2);
+        let toasts = self.window().global::<crate::Toasts>().get_items();
+        self.until("both panics became messages", || {
+            use slint::Model;
+            let is_about = |toast: crate::Toast| toast.text.starts_with("Something went wrong");
+            toasts
+                .iter()
+                .filter(|toast| is_about(toast.clone()))
+                .count()
+                == 2
+        })
+        .await;
+        while let Some(toast) = slint::Model::row_data(&toasts, 0) {
+            self.window()
+                .global::<crate::Toasts>()
+                .invoke_dismiss(toast.id);
+        }
+
+        let app = &self.app;
+        app.use_shortcut(Shortcut::Page(Page::Activity));
+        assert!(self.window().global::<Shell>().get_page() == Page::Activity);
+        app.tell(crate::dialogs::Dialog::message("A question", ""));
+        self.until("a dialog is open", || self.dialog_is("A question"))
+            .await;
+        app.use_shortcut(Shortcut::Page(Page::Upload));
+        app.use_shortcut(Shortcut::Settings);
+        assert!(app.page() == Page::Activity && !app.are_settings_open());
+        self.answer(0, "", false);
+        self.until("it is closed", || app.dialog_title().is_none())
+            .await;
+        app.use_shortcut(Shortcut::Page(Page::Upload));
+        assert!(app.page() == Page::Upload);
+        self.say("ok: shortcuts change pages, but not behind a dialog");
+    }
+
     /// `--only <page>` runs one part.
     async fn run(&self) {
         let only = argument("--only").flatten();
@@ -334,6 +381,7 @@ impl SelfTest {
         if only.as_deref() == Some("drops") {
             self.real_drops().await;
         }
+        self.panics_and_shortcuts().await;
         if wants("upload") {
             self.upload_page().await;
         }

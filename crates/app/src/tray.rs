@@ -14,7 +14,7 @@ use uploader_platform::{TrayEvent, notifications as native, shell, startup};
 
 use crate::{
     MainWindow, Tray,
-    app::{App, on_ui},
+    app::{App, guarded, on_ui},
     dialogs::Dialog,
     settings::Section,
 };
@@ -105,20 +105,24 @@ impl App {
     fn listen_to_windows(self: &Rc<Self>, attempts: u32) {
         let app = Rc::downgrade(self);
         Timer::single_shot(Duration::from_millis(100), move || {
-            let Some(app) = app.upgrade() else {
-                return;
-            };
-            let listener = Rc::downgrade(&app);
-            let result = native::attach(move |event| {
-                if let Some(app) = listener.upgrade() {
-                    app.tray_event(event);
+            guarded(|| {
+                let Some(app) = app.upgrade() else {
+                    return;
+                };
+                let listener = Rc::downgrade(&app);
+                let result = native::attach(move |event| {
+                    guarded(|| {
+                        if let Some(app) = listener.upgrade() {
+                            app.tray_event(event);
+                        }
+                    })
+                });
+                match result {
+                    Ok(()) => {}
+                    Err(_) if attempts > 1 => app.listen_to_windows(attempts - 1),
+                    Err(error) => app.log.error("App.Tray", &error),
                 }
-            });
-            match result {
-                Ok(()) => {}
-                Err(_) if attempts > 1 => app.listen_to_windows(attempts - 1),
-                Err(error) => app.log.error("App.Tray", &error),
-            }
+            })
         });
     }
 

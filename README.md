@@ -65,7 +65,7 @@ Open **Files** to list up to 250 rows per server page. Previous/Next use R2 cont
 
 Use Ctrl/Shift selection or Ctrl+A. Right-click follows Explorer selection conventions. The filter searches only the loaded page by name, key/prefix, type, and extension; it does not issue a request per keystroke. Column headers sort the loaded page on typed name, type, size, or modified values, always keeping folders first. Sort and details layout persist, while filter text does not.
 
-Useful shortcuts include Delete, Ctrl+C for keys, Ctrl+Shift+C for public URLs, Ctrl+D to download, Ctrl+F to filter, Escape to clear the filter/selection, Enter to open one folder, F5 to refresh, and Backspace for the parent prefix.
+Useful shortcuts include Delete, Ctrl+C for keys, Ctrl+Shift+C for public URLs, Ctrl+D to download, Ctrl+F to filter, Escape to clear the filter/selection, Enter to open one folder, F5 to refresh, and Backspace for the parent prefix. In the whole window, Alt+U, Alt+B, and Alt+A open the Upload, Files, and Activity pages, Alt+O adds files, Alt+D adds a folder, Alt+P starts the uploads, and Ctrl+comma opens the settings.
 
 ## Bulk downloads and deletion
 

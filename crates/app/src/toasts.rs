@@ -4,7 +4,10 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use slint::{ComponentHandle, Model, ModelRc, Timer, VecModel};
 
-use crate::{MainWindow, Toast, ToastKind, Toasts, app::App};
+use crate::{
+    MainWindow, Toast, ToastKind, Toasts,
+    app::{App, guarded},
+};
 
 const MOST: usize = 2;
 
@@ -20,9 +23,11 @@ impl App {
         toasts.set_items(ModelRc::from(self.toasts.items.clone()));
         let app = Rc::downgrade(self);
         toasts.on_dismiss(move |id| {
-            if let Some(app) = app.upgrade() {
-                app.dismiss_toast(id);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.dismiss_toast(id);
+                }
+            })
         });
     }
 
@@ -53,9 +58,11 @@ impl App {
         });
         let app = Rc::downgrade(self);
         Timer::single_shot(time, move || {
-            if let Some(app) = app.upgrade() {
-                app.dismiss_toast(id);
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.dismiss_toast(id);
+                }
+            })
         });
     }
 

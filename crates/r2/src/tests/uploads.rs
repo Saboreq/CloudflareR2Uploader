@@ -909,3 +909,82 @@ async fn a_changed_policy_applies_to_the_files_that_follow() {
     assert_eq!(u.status(two), Status::Skipped);
     assert_eq!(u.fixture.server.object("two.bin").unwrap().data, "older");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_keeps_its_destination() {
+    let mut u = uploads().await;
+    u.fixture.settings.key_prefix = "a".to_owned();
+    let denied = Fault::Error {
+        status: 403,
+        code: "AccessDenied".to_owned(),
+    };
+    let rule = Rule::new("CompleteMultipartUpload", denied).times(1);
+    u.fixture.server.set_rules([rule]);
+    u.fixture.server.put("b/big.bin", "something else");
+    let id = u.add("big.bin", &pattern(11 * MIB));
+    // The name was chosen on the page.
+    u.queue
+        .set_destination(&u.fixture.settings, Some("named.bin"));
+    u.run().await;
+    assert_eq!(u.status(id), Status::Failed);
+    let sent = u.fixture.server.count("UploadPart");
+
+    u.fixture.settings.key_prefix = "b".to_owned();
+    u.fixture.settings.overwrite_behavior = OverwriteBehavior::Overwrite.stored();
+    let new = u.add("new.txt", b"new");
+    assert_eq!(u.queue.retry_failed(), 1);
+    u.queue.set_destination(&u.fixture.settings, None);
+    assert_eq!(u.item(id).key, "a/named.bin");
+    assert_eq!(u.item(new).key, "b/new.txt");
+    u.run().await;
+    assert_eq!(u.status(id), Status::Completed, "{}", u.item(id).error);
+    assert_eq!(u.fixture.server.count("UploadPart"), sent);
+    assert_eq!(u.fixture.server.unfinished_uploads(), 0);
+    let keys = u.fixture.server.keys();
+    assert_eq!(keys, ["a/named.bin", "b/big.bin", "b/new.txt"]);
+    let untouched = u.fixture.server.object("b/big.bin").unwrap();
+    assert_eq!(untouched.data, "something else");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retry_never_goes_to_another_bucket() {
+    let mut u = uploads().await;
+    let id = u.add("one.txt", b"1");
+    u.queue.cancel(id, false);
+    let first = u.fixture.settings.clone();
+    let mut profile = first.active_profile().clone();
+    let bucket = profile.bucket_name.clone();
+    profile.id = "another".to_owned();
+    profile.bucket_name = "another-bucket".to_owned();
+    let mut other = first.clone();
+    other.active_bucket_profile_id = profile.id.clone();
+    other.bucket_profiles.push(profile);
+    u.queue.retry(&[id]);
+    u.queue.set_destination(&other, None);
+    let item = u.item(id);
+    assert_eq!(item.profile, first.active_profile().id);
+    assert_eq!(item.bucket, bucket);
+    // The run has to be for the first bucket, unless something waits for the other one.
+    assert_eq!(u.queue.next_profile("another"), Some(item.profile));
+    assert!(u.queue.has_waiting_retries());
+    u.fixture.settings = other;
+    u.add("two.txt", b"2");
+    assert_eq!(u.queue.next_profile("another").unwrap(), "another");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_fails_the_file_and_ends_the_run() {
+    let u = uploads().await;
+    u.fixture.server.put("one.txt", "older");
+    let one = u.add("one.txt", b"1");
+    let two = u.add("two.txt", b"2");
+    let ask: Ask = Arc::new(|_| panic!("expected by this test"));
+    let connection = u.fixture.connect();
+    assert!(u.queue.start(connection, &u.fixture.settings, ask));
+    u.queue.wait_until_idle().await;
+    assert_eq!(u.status(one), Status::Failed);
+    assert!(u.item(one).error.contains("went wrong"));
+    assert_eq!(u.status(two), Status::Queued);
+    u.run().await;
+    assert_eq!(u.status(two), Status::Completed);
+}

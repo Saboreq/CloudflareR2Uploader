@@ -16,7 +16,11 @@ use uploader_core::{
 use uploader_platform::locale;
 use uploader_r2::CancellationToken;
 
-use crate::{Crumb, FileKind, FileRow, Files, MainWindow, Page, app::App, upload};
+use crate::{
+    Crumb, FileKind, FileRow, Files, MainWindow, Page,
+    app::{App, guarded},
+    upload,
+};
 
 mod actions;
 mod jobs;
@@ -189,7 +193,9 @@ impl App {
                 let weak = Rc::downgrade(self);
                 page.$setter(move |$($argument),*| {
                     if let Some($app) = weak.upgrade() {
-                        $body;
+                        guarded(|| {
+                            $body;
+                        });
                     }
                 });
             };
@@ -531,9 +537,11 @@ impl App {
         let app = Rc::downgrade(self);
         let timer = &self.files.inspector_timer;
         timer.start(TimerMode::SingleShot, INSPECTOR_DELAY, move || {
-            if let Some(app) = app.upgrade() {
-                app.show_in_inspector();
-            }
+            guarded(|| {
+                if let Some(app) = app.upgrade() {
+                    app.show_in_inspector();
+                }
+            })
         });
     }
 
