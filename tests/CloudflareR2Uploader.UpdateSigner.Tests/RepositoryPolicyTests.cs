@@ -65,6 +65,8 @@ SOFTWARE.
             var expectedActions = new Dictionary<string, (string Sha, string Comment)>(StringComparer.Ordinal)
             {
                 ["actions/checkout"] = ("d23441a48e516b6c34aea4fa41551a30e30af803", "v6"),
+                ["actions/cache/restore"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
+                ["actions/cache/save"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
                 ["actions/setup-dotnet"] = ("26b0ec14cb23fa6904739307f278c14f94c95bf1", "v5"),
                 ["actions/upload-artifact"] = ("043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7")
             };
@@ -281,49 +283,6 @@ SOFTWARE.
         }
 
         [TestMethod]
-        public void Dependabot_IsWeeklyBoundedAndUsesTheWarsawMaintenanceWindow()
-        {
-            const string expected = """
-version: 2
-updates:
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Warsaw
-    open-pull-requests-limit: 5
-    groups:
-      cargo-minor-and-patch:
-        update-types: [minor, patch]
-  - package-ecosystem: nuget
-    directory: /tests/CloudflareR2Uploader.UpdateSigner.Tests
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Warsaw
-    open-pull-requests-limit: 5
-    groups:
-      nuget-minor-and-patch:
-        update-types: [minor, patch]
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Warsaw
-    open-pull-requests-limit: 3
-""";
-
-            Assert.AreEqual(
-                NormalizeNewlines(expected).TrimEnd(),
-                NormalizeNewlines(ReadRepositoryFile(".github", "dependabot.yml")).TrimEnd());
-        }
-
-        [TestMethod]
         public void SupportedRepositoryDocumentation_DescribesTheRustProgram()
         {
             string[] documents =
@@ -462,7 +421,6 @@ updates:
         {
             foreach (string path in EnumerateRepositoryFiles(".github").Where(path => path.EndsWith(".yml", StringComparison.Ordinal)))
             {
-                if (Path.GetFileName(path) == "dependabot.yml") continue;
                 string workflow = NormalizeNewlines(File.ReadAllText(path));
                 StringAssert.Contains(workflow, "\npermissions:\n  contents: read\n", RelativePath(path));
                 Assert.IsFalse(
@@ -484,9 +442,39 @@ updates:
                     workflow.IndexOf("github.token", StringComparison.Ordinal) >
                         workflow.IndexOf("- name: Create GitHub Release", StringComparison.Ordinal),
                     "The token must not reach the steps that build and test.");
+                Assert.IsTrue(
+                    workflow.IndexOf("contents: write", StringComparison.Ordinal) >
+                        workflow.IndexOf("\n  release:\n    needs:\n      - checks\n      - programs\n      - package\n", StringComparison.Ordinal) &&
+                    workflow.IndexOf("\n  release:\n", StringComparison.Ordinal) >
+                        workflow.IndexOf("Build-Release.ps1", StringComparison.Ordinal),
+                    "Only the last job, which needs all others, may write.");
+                Assert.IsFalse(workflow.Contains("actions/cache", StringComparison.Ordinal), "What people install is never built from a cache.");
                 StringAssert.Contains(workflow, "tags:\n      - v*.*.*\n");
                 Assert.IsFalse(workflow.Contains("branches:", StringComparison.Ordinal), "A push to a branch must not publish.");
             }
+        }
+
+        [TestMethod]
+        public void Caches_AreWrittenOnlyFromMainAndNeverReachARelease()
+        {
+            string ci = NormalizeNewlines(ReadRepositoryFile(".github", "workflows", "ci.yml"));
+            string rust = NormalizeNewlines(ReadRepositoryFile(".github", "workflows", "rust.yml"));
+            const string onlyMain = "(github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')";
+            foreach (string workflow in new[] { ci, rust })
+            {
+                foreach (Match save in Regex.Matches(workflow, @"- name: Keep the compiled packages for the next run\n(?<condition>[^\n]*)\n"))
+                    StringAssert.Contains(save.Groups["condition"].Value, onlyMain);
+                Assert.AreEqual(
+                    Regex.Count(workflow, "actions/cache/save@"),
+                    Regex.Count(workflow, "- name: Keep the compiled packages for the next run\n"));
+            }
+            Assert.IsTrue(Regex.Count(rust, @"!inputs\.full") >= 3, "The programs of a release are checked without a cache.");
+
+            string release = ReadRepositoryFile(".github", "workflows", "release.yml");
+            StringAssert.Contains(release, "uses: ./.github/workflows/ci.yml");
+            StringAssert.Contains(release, "uses: ./.github/workflows/rust.yml");
+            StringAssert.Contains(release, "full: true");
+            Assert.IsFalse(release.Contains("CARGO_PROFILE", StringComparison.Ordinal), "A release uses the settings in Cargo.toml.");
         }
 
         [TestMethod]
@@ -771,6 +759,8 @@ updates:
             return new Dictionary<string, (string Sha, string Comment)>(StringComparer.Ordinal)
             {
                 ["actions/checkout"] = ("d23441a48e516b6c34aea4fa41551a30e30af803", "v6"),
+                ["actions/cache/restore"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
+                ["actions/cache/save"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
                 ["actions/setup-dotnet"] = ("26b0ec14cb23fa6904739307f278c14f94c95bf1", "v5"),
                 ["actions/upload-artifact"] = ("043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7")
             };
@@ -1427,6 +1417,8 @@ updates:
             var expectedActions = new Dictionary<string, (string Sha, string Comment)>(StringComparer.Ordinal)
             {
                 ["actions/checkout"] = ("d23441a48e516b6c34aea4fa41551a30e30af803", "v6"),
+                ["actions/cache/restore"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
+                ["actions/cache/save"] = ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6"),
                 ["actions/setup-dotnet"] = ("26b0ec14cb23fa6904739307f278c14f94c95bf1", "v5"),
                 ["actions/upload-artifact"] = ("043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7")
             };

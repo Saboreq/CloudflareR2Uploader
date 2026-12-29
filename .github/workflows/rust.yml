@@ -1,36 +1,58 @@
 name: Rust
 
-# Uses the real program. Format, Clippy and the tests run in ci.yml.
+# Uses the finished program. release.yml calls this with the settings of a release; other runs compile fast.
 on:
   push:
     branches:
       - main
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      full:
+        description: Compile like a release, and without a cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # Every pushed state gets a complete run.
-  group: rust-${{ github.sha }}
-  cancel-in-progress: true
+  # A new commit in a pull request ends the run of the one before.
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: ${{ inputs.full && 'true' || 'off' }}
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.full && '1' || '16' }}
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ inputs.full && '3' || '1' }}
 
 jobs:
   programs:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Install the Rust version from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
+      - name: Restore the compiled packages
+        id: cache
+        if: ${{ !inputs.full }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-programs-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.toml') }}-
       - name: Release build
         run: |
           # One package at a time, because Cargo combines the features of packages that are built together.
@@ -81,9 +103,9 @@ jobs:
           Get-Content package/screenshots/self-test.txt, target/self-test-errors.txt -ErrorAction Continue
           if (-not $ended) { $app.Kill(); throw 'The self test did not end.' }
           if ($app.ExitCode) { throw "The self test failed with code $($app.ExitCode)." }
-      # The desktop of the build machine is not always fit for this, so it is only a hint.
+      # The desktop of the build machine is not always fit for this, so it is only a hint, and only on request.
       - name: Drag files onto the app from another process
-        if: always()
+        if: github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
           $env:R2_TEST_DATA = "$PWD/target/drops"
@@ -112,3 +134,16 @@ jobs:
           name: rust-windows
           path: package
           if-no-files-found: error
+      # Only the packages of others: our own code is compiled in every run.
+      - name: Leave our own code out of the cache
+        if: steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && !inputs.full
+        run: cargo clean --release -p uploader-app -p uploader-core -p uploader-platform -p uploader-r2 -p fake-r2 -p update-signer
+      - name: Keep the compiled packages for the next run
+        if: steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && !inputs.full
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
