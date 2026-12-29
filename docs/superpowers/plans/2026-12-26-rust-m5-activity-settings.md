@@ -56,7 +56,6 @@ Settings
 ## Not finished
 
 - The text of a secret inside a field of the window cannot be zeroed, only released. The app's own copies are zeroed.
-- "Start minimised to the tray" is saved, but the start of the app does not use it yet (Milestone 6).
 
 ## After the review
 
@@ -64,3 +63,7 @@ Settings
 - If the settings could not be read when the app started, the history is not shortened and no update check runs.
 - After a save that failed, credentials are written together with the next settings that can be written.
 - Saving keeps destination edits on the Upload page, unless one of the destination settings changed.
+
+## State
+
+Ready for testing. The code was tested on Windows in CI with ed879bc (run 52549038508): unit tests and the whole self test.
