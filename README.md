@@ -1,7 +1,9 @@
 # Cloudflare R2 Uploader
 
 [![CI](https://github.com/Saboreq/CloudflareR2Uploader/actions/workflows/ci.yml/badge.svg)](https://github.com/Saboreq/CloudflareR2Uploader/actions/workflows/ci.yml)
-[![Releases](https://img.shields.io/github/v/release/Saboreq/CloudflareR2Uploader)](https://github.com/Saboreq/CloudflareR2Uploader/releases)
+[![Downloads](https://img.shields.io/github/downloads/Saboreq/CloudflareR2Uploader/total)](https://github.com/Saboreq/CloudflareR2Uploader/releases)
+[![Downloads of the latest release](https://img.shields.io/github/downloads/Saboreq/CloudflareR2Uploader/latest/total)](https://github.com/Saboreq/CloudflareR2Uploader/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Saboreq/CloudflareR2Uploader)](https://github.com/Saboreq/CloudflareR2Uploader/releases/latest)
 
 Cloudflare R2 Uploader is a Windows desktop client for uploading, browsing, previewing, downloading, and managing objects through Cloudflare R2's S3-compatible API. It keeps credentials protected with Windows DPAPI and supports resumable multipart uploads without a Worker, mounted drive, or background service. It is one program written in Rust; nothing else has to be installed.
 
