@@ -16,21 +16,28 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
 
+# The three parts run side by side, and only if all of them pass is anything published. What people install
+# is compiled from scratch in "package": no cache can reach it.
 jobs:
-  release:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  programs:
+    uses: ./.github/workflows/rust.yml
+    with:
+      full: true
+
+  package:
     runs-on: windows-latest
-    timeout-minutes: 90
-    permissions:
-      # Only the last step, which creates the GitHub Release, receives the token.
-      contents: write
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: 10.0.x
       - name: Install the Rust version from rust-toolchain.toml
         shell: pwsh
         run: rustup show active-toolchain || rustup toolchain install
@@ -63,7 +70,7 @@ jobs:
           }
           "version=$($Matches.version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "prerelease=$($Matches.version.Contains('-').ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Test, build, and package
+      - name: Build and package
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -81,24 +88,52 @@ jobs:
             RequireSignedUpdate = $true
           }
           if ($env:UPDATE_PREFIX) { $parameters.UpdatePrefix = $env:UPDATE_PREFIX.Trim() }
-          & .\build\Build-Release.ps1 @parameters
-      # Also builds the setup fixture that the release-script tests below need.
-      - name: Test the release rules
+          & .\build\Build-Release.ps1 -SkipTests @parameters
+      # For publishing the update from a PC without the C++ build tools. It will see the private key, so it
+      # comes from this uncached build.
+      - name: Print the checksum of the signing tool
         shell: pwsh
-        run: dotnet test .\tests\CloudflareR2Uploader.UpdateSigner.Tests -c Release --nologo -v:minimal
-      - name: Test release-script security contracts
-        shell: pwsh
-        run: .\tests\PowerShell\Test-UpdateReleaseScripts.ps1
+        run: |
+          $hash = (Get-FileHash target/release/update-signer.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "update-signer.exe SHA-256: $hash"
+      - name: Upload the signing tool
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: update-signer
+          path: target/release/update-signer.exe
+          if-no-files-found: error
+      - name: Upload the setup for the release
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-setup
+          path: dist/CloudflareR2Uploader-v*-Setup.exe
+          if-no-files-found: error
+
+  release:
+    needs:
+      - checks
+      - programs
+      - package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      # This job runs no code of the repository.
+      contents: write
+      actions: read
+    steps:
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          IS_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+          IS_PRERELEASE: ${{ needs.package.outputs.prerelease }}
         run: |
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) { throw "Release $env:RELEASE_TAG already exists." }
+          gh run download ${{ github.run_id }} --name release-setup --dir dist
+          if ($LASTEXITCODE -ne 0) { throw 'The setup could not be downloaded.' }
           $installer = "dist/CloudflareR2Uploader-v$env:RELEASE_VERSION-Setup.exe"
           if (-not (Test-Path -LiteralPath $installer)) { throw 'Release installer is missing.' }
           $arguments = @('release','create',$env:RELEASE_TAG,$installer,'--title',"Cloudflare R2 Uploader $env:RELEASE_VERSION",'--generate-notes','--verify-tag')

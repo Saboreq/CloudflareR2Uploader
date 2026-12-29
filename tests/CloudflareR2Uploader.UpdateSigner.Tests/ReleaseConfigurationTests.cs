@@ -224,15 +224,12 @@ namespace CloudflareR2Uploader.Tests
             Assert.IsFalse(harness.Contains("-Version '2.0.0'", StringComparison.Ordinal));
             StringAssert.Contains(build, "if ($Version -cne $cargoVersion) { throw");
             StringAssert.Contains(release, "Version = $env:RELEASE_VERSION");
-            foreach (string workflow in new[] { ci, release })
-            {
-                int releaseBuild = workflow.IndexOf("Build-Release.ps1", StringComparison.Ordinal);
-                int fixtureBuild = workflow.IndexOf("dotnet test", StringComparison.Ordinal);
-                int behavioralHarness = workflow.IndexOf("Test-UpdateReleaseScripts.ps1", StringComparison.Ordinal);
-                Assert.IsTrue(
-                    releaseBuild >= 0 && fixtureBuild > releaseBuild && behavioralHarness > fixtureBuild,
-                    "The harness needs the setup fixture, which the .NET test run builds.");
-            }
+            int fixtureBuild = ci.IndexOf("dotnet test", StringComparison.Ordinal);
+            int behavioralHarness = ci.IndexOf("Test-UpdateReleaseScripts.ps1", StringComparison.Ordinal);
+            Assert.IsTrue(
+                fixtureBuild >= 0 && behavioralHarness > fixtureBuild,
+                "The harness needs the setup fixture, which the .NET test run builds.");
+            StringAssert.Contains(release, "uses: ./.github/workflows/ci.yml");
 
             foreach (string contract in new[] { build, publisher, release })
             {
@@ -544,7 +541,7 @@ namespace CloudflareR2Uploader.Tests
             Assert.IsFalse(ci.Contains("UPDATE_BASE_URL", StringComparison.Ordinal));
             Assert.IsFalse(ci.Contains("UPDATE_MANIFEST_PUBLIC_KEY", StringComparison.Ordinal));
             StringAssert.Contains(ci, "Test-UpdateReleaseScripts.ps1");
-            StringAssert.Contains(release, "Test-UpdateReleaseScripts.ps1");
+            StringAssert.Contains(release, "uses: ./.github/workflows/ci.yml");
         }
 
         [TestMethod]

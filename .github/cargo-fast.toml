@@ -1,0 +1,18 @@
+# Settings for checks on GitHub: they compile fast, and the programs run slower. The workflows copy this file
+# to the Cargo folder of the build machine. What people install is built without it.
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 1
+lto = "off"
+codegen-units = 16
+
+# Most of this package is code that Slint generates.
+[profile.release.package.uploader-app]
+opt-level = 0
+
+# Comes with Rust, and links faster than the one from Visual Studio.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
